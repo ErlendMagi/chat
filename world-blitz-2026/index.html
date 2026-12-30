@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>World Blitz live board</title>
-<meta name="claude:search" content="Live board for the 2026 World Blitz Chess Championship in Istanbul, Open and Women. Shows the games of each round with positions and clocks, the race for the top four, the knockout bracket, full standings with every player's results, and how the format works. A tournament tracker or scoreboard with a cobalt and turquoise tile look.">
+<meta name="claude:search" content="Live board for the 2026 World Blitz Chess Championship in Istanbul, Open and Women. Shows the games of each round with positions and clocks, opens any of them as a live board with every move, the race for the top four, the knockout bracket, full standings with every player's results, and how the format works. A tournament tracker or scoreboard with a cobalt and turquoise tile look.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap">
@@ -78,6 +78,32 @@
   </section>
 </main>
 
+<dialog id="game" class="game" aria-labelledby="g-title">
+  <div class="g-head">
+    <div><h2 id="g-title"></h2><p id="g-state"></p></div>
+    <button type="button" id="g-close" aria-label="Close"></button>
+  </div>
+  <div class="g-body">
+    <div class="g-main fb">
+      <div id="g-top"></div>
+      <div id="g-board"></div>
+      <div id="g-bottom"></div>
+      <div class="g-steps">
+        <button type="button" id="g-first" aria-label="First position"></button>
+        <button type="button" id="g-prev" aria-label="Previous move"></button>
+        <span id="g-count"></span>
+        <button type="button" id="g-next" aria-label="Next move"></button>
+        <button type="button" id="g-last" aria-label="Newest move"></button>
+        <button type="button" id="g-flip" aria-label="Turn the board"></button>
+      </div>
+    </div>
+    <div class="g-side">
+      <ol id="g-moves"></ol>
+      <a id="g-link" target="_blank" rel="noopener">Computer analysis on Lichess</a>
+    </div>
+  </div>
+</dialog>
+
 <footer>
   <div class="wrap">
     <p id="source"></p>
@@ -87,9 +113,11 @@
 
 <script src="event.js"></script>
 <script src="core.js"></script>
+<script src="moves.js"></script>
 <script src="feed.js"></script>
 <script src="board.js"></script>
 <script src="data/snapshot.js"></script>
+<script src="game.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

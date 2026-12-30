@@ -81,11 +81,11 @@ const Core = (() => {
         const have = map.get(n) || { key: String(n), label: `Round ${n}`, at: slots[n - 1] && slots[n - 1].at, state: 'next', parts: [] };
         // The first group holds the top boards, and those decide the state of the round
         if (!have.parts.length) {
-          have.state = roundState(r); have.url = r.url;
+          have.state = roundState(r);
           // Lichess starts its broadcast 2 minutes late. Only a real change of plan moves the official time.
           if (r.startsAt && !(Math.abs(r.startsAt - have.at) < 6 * 60e3)) have.at = r.startsAt;
         }
-        have.parts.push({ id: r.id });
+        have.parts.push({ id: r.id, url: r.url, state: roundState(r) });
         map.set(n, have);
       }
     return [...map.values()].sort((a, b) => a.key - b.key);
@@ -196,6 +196,30 @@ const Core = (() => {
         const white = w === key, s = SCORE[res];
         out.push({ round, color: white ? 'w' : 'b', opp: book.players[white ? b : w], res: s ? s[white ? 0 : 1] : null, absent: !!absent });
       }
+    return out;
+  }
+
+  /* ---------- the fast record ----------
+     { at, key: "17" or "ko", parts: [{ label, state, at, url }], games: [[part, id, white, black, result, seconds since the
+     last move, clocks, moves], ...] }. It holds the boards being played and is written every few seconds. The full record is
+     bigger and comes less often, so the fast one is laid over it. look(id) gives { fen, last, white, black } of a game. */
+  function overlay(raw, now, look) {
+    if (!raw || !now || now.at < raw.at - 45e3) return raw;
+    const player = (key, clock) => ({ id: 0, name: key, title: '', fed: '', rating: 0, ...raw.book.players[key], clock });
+    const games = now.games.map(([part, id, w, b, res, since]) => {
+      const p = look(id);
+      return { part, id, w: player(w, p.white), b: player(b, p.black), res, fen: p.fen, last: p.last, think: since, url: `${now.parts[part].url}/${id}` };
+    });
+    const out = { ...raw, at: Math.max(raw.at, now.at) };
+    if (now.key === 'ko') {
+      out.ko = now.parts.map((r, i) => ({ ...r, games: games.filter(g => g.part === i) }));
+      return out;
+    }
+    const rank = { next: 0, live: 1, done: 2 }, state = now.parts[0].state;
+    out.rounds = raw.rounds.map(r => (r.key === now.key && rank[state] > rank[r.state] ? { ...r, state } : r));
+    out.games = { ...raw.games, [now.key]: games };
+    out.book = { players: raw.book.players, results: { ...raw.book.results } };
+    if (games.length) record({ players: {}, results: out.book.results }, now.key, games);
     return out;
   }
 
@@ -328,7 +352,7 @@ const Core = (() => {
 
   return {
     START, SCORE, points, fullName, shortName, listNames, timetable, classify, roundState, mergeRounds, readGames,
-    keyOf, record, standings, pointsBefore, byStake, playerGames, samePlayer, playMatch, gameToShow, stageOf, gameLabel, bracket, phase, currentRound, headline,
+    keyOf, record, overlay, standings, pointsBefore, byStake, playerGames, samePlayer, playMatch, gameToShow, stageOf, gameLabel, bracket, phase, currentRound, headline,
   };
 })();
 

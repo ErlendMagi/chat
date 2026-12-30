@@ -20,13 +20,14 @@ const Board = (() => {
   const squareXY = s => [s.charCodeAt(0) - 97, 8 - +s[1]];
 
   // fen + last move ("e2e4") -> SVG markup. Everything taken from the feed is checked here, so nothing from it becomes markup.
-  function svg(fen, last, label) {
+  function svg(fen, last, label, flip) {
     const rows = String(fen).split(' ')[0].split('/');
+    const at = n => (flip ? 7 - n : n) * 40;
     let marks = '';
     if (/^[a-h][1-8][a-h][1-8]/.test(last || ''))
       for (const s of [last.slice(0, 2), last.slice(2, 4)]) {
         const [x, y] = squareXY(s);
-        marks += `<rect class="mv${(x + y) % 2 ? ' d' : ''}" x="${x * 40}" y="${y * 40}" width="40" height="40"/>`;
+        marks += `<rect class="mv${(x + y) % 2 ? ' d' : ''}" x="${at(x)}" y="${at(y)}" width="40" height="40"/>`;
       }
     let men = '';
     rows.slice(0, 8).forEach((row, y) => {
@@ -34,7 +35,7 @@ const Board = (() => {
       for (const c of row) {
         if (c >= '1' && c <= '8') { x += +c; continue; }
         const k = c.toLowerCase();
-        if (PIECES[k] && x < 8) men += `<use class="${c === k ? 'bl' : 'wh'}" href="#pc-${k}" x="${x * 40}" y="${y * 40}" width="40" height="40"/>`;
+        if (PIECES[k] && x < 8) men += `<use class="${c === k ? 'bl' : 'wh'}" href="#pc-${k}" x="${at(x)}" y="${at(y)}" width="40" height="40"/>`;
         x++;
       }
     });

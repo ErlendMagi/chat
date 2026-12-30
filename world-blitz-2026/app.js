@@ -20,6 +20,8 @@
   };
   const model = {};           // section -> data plus bracket and phase
   const full = {};            // "open-16" -> every board of that round
+  const lines = {};           // game id -> { text, list of positions, c: clocks, res, movedAt }
+  const slow = {}, fast = {}; // hosted copy only: the latest full and fast record per section
 
   const sec = () => EVENT.sections[S.sec];
 
@@ -86,6 +88,25 @@
     if (section === S.sec) render();
   }
 
+  // Remembers a game's moves. Returns its newest position in the form the boards use.
+  function learn(id, m, c, res, since, at) {
+    const old = lines[id];
+    const line = lines[id] = { ...Moves.line(m, old), c, res };
+    const n = line.list.length - 1;
+    line.movedAt = since != null && since >= 0 ? at - since * 1000 : old && old.list.length === line.list.length ? old.movedAt : null;
+    const pos = line.list[n], clock = k => { const t = Moves.clockAt(c, k); return t == null ? null : t * 100; };
+    return { fen: Moves.fen(pos, n), last: Moves.uci(pos), white: clock(n % 2 ? n : n - 1), black: clock(n % 2 ? n - 1 : n) };
+  }
+
+  // Lays the fast record over the full one and shows the result
+  function combine(section) {
+    const raw = slow[section], now = fast[section];
+    if (!raw) return;
+    const boards = {};
+    if (now) for (const [, id, , , res, since, c, m] of now.games) boards[id] = learn(id, m, c, res, since, now.at);
+    take(section, Core.overlay(raw, now, id => boards[id]));
+  }
+
   const M = () => model[S.sec];
   const paired = r => (M().games[r.key] || []).length > 0;
   const followed = () => Core.currentRound(M().rounds, paired);
@@ -109,15 +130,18 @@
   const toMove = g => (g.res === '*' ? (g.fen.split(' ')[1] === 'b' ? 'b' : 'w') : '');
   const mmss = c => { const s = Math.max(0, Math.floor(c / 100)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
-  // A clock only ticks when it is read live. In saved copies it would run on a guess.
+  // How old the shown data is, and whether that is recent enough to call it live and let the clocks run
+  const lag = () => Date.now() - M().at;
+  const running = () => !!S.feed && lag() < (S.feed.kind === 'live' ? 60e3 : 45e3);
+
   function clock(g, side, state) {
     if (g.res !== '*') return { text: points(Core.SCORE[g.res][side === 'w' ? 0 : 1]), cls: 'res' };
     const p = g[side];
     if (p.clock == null || state === 'next') return { text: '', cls: '' };
     const on = toMove(g) === side && g.last;
-    const spent = on ? (g.think || 0) * 100 : 0;
+    const spent = on && g.think > 0 ? g.think * 100 : 0;
     const left = Math.max(0, p.clock - spent);
-    const ticks = on && S.feed && S.feed.kind === 'live' && state === 'live';
+    const ticks = on && running() && state === 'live' && g.think !== -1;
     return {
       text: mmss(left), cls: `${on ? 'run' : ''}${left < 1500 ? ' low' : ''}`,
       data: ticks ? ` data-left="${left}" data-at="${M().at}"` : '',
@@ -149,8 +173,7 @@
       return `<div class="pl"><div class="nm">${esc(fullName(p))}<small>${about(p, before)}</small></div>${c.text ? `<div class="clk ${c.cls}"${c.data || ''}>${c.text}</div>` : ''}</div>`;
     };
     const board = Board.svg(g.fen, g.last, esc(`${fullName(g.w)} against ${fullName(g.b)}`));
-    const u = link(g.url);
-    return `<figure class="fb">${strip('b')}${u ? `<a href="${u}">${board}</a>` : board}${strip('w')}<figcaption class="cap">${esc(caption)}${u && state !== 'next' ? `. <a href="${u}">Every move on Lichess</a>` : ''}</figcaption></figure>`;
+    return `<figure class="fb">${strip('b')}<button type="button" class="bdb" data-g="${esc(g.id)}">${board}</button>${strip('w')}<figcaption class="cap">${esc(caption)}<button type="button" class="open" data-g="${esc(g.id)}">Open game</button></figcaption></figure>`;
   }
 
   function race() {
@@ -160,12 +183,13 @@
     m.table.slice(0, 9).forEach((p, i) => {
       const g = games.find(x => Core.samePlayer(x.w, p) || Core.samePlayer(x.b, p));
       let now = '';
+      const row = inner => (g ? `<li><button type="button" data-g="${esc(g.id)}">${inner}</button></li>` : `<li><div>${inner}</div></li>`);
       if (g) {
         const white = Core.samePlayer(g.w, p), opp = white ? g.b : g.w, s = Core.SCORE[g.res];
         const how = s ? { 1: 'beat', 0.5: 'drew', 0: 'lost to' }[s[white ? 0 : 1]] : r.state === 'live' ? 'playing' : 'next';
         now = `${how} ${shortName(opp)}`;
       }
-      items.push(`<li><span class="rk">${p.rank}</span><span class="nm">${esc(fullName(p))}</span><span class="now">${esc(now)}</span><span class="pt">${points(p.pts)}</span></li>`);
+      items.push(row(`<span class="rk">${p.rank}</span><span class="nm">${esc(fullName(p))}</span><span class="now">${esc(now)}</span><span class="pt">${points(p.pts)}</span>`));
       if (i === 3) items.push('<li class="line">Top four go to the knockout</li>');
     });
     return items.length ? `<div class="race"><h2>Race for the top four</h2><ol>${items.join('')}</ol></div>` : '';
@@ -186,7 +210,7 @@
     const live = m.rounds.find(r => r.state === 'live');
     const koLive = m.bracket.sf.some(x => x.live) || m.bracket.final.live;
     // Old data cannot know what has started since, so then only the timetable counts
-    const fresh = Date.now() - m.at < (S.feed && S.feed.kind === 'live' ? 60e3 : 6 * 60e3);
+    const fresh = running() || (!!S.feed && S.feed.kind === 'relay' && lag() < 6 * 60e3);
     const next = slots.find(s => (fresh ? upcoming(s.key) : s.at > Date.now()));
     const on = m.bracket.final.live ? 'The final' : koLive ? 'The semifinals' : live ? `Round ${live.key} of ${m.total}` : '';
     const are = koLive && !m.bracket.final.live ? ['are', 'were'] : ['is', 'was'];
@@ -196,7 +220,7 @@
     if (next && m.phase !== 'done') bits.push(next.at > Date.now()
       ? `<span>${esc(next.label)} at ${esc(local(next.at))}, in <span data-to="${next.at}">${until(next.at)}</span></span>`
       : `<span>${esc(next.label)} about to start</span>`);
-    bits.push(S.feed && S.feed.kind === 'live' && fresh ? '<span>Live from Lichess</span>' : `<span>Updated <span data-ago="${m.at}">${ago(m.at)}</span></span>`);
+    bits.push(!running() ? `<span>Updated <span data-ago="${m.at}">${ago(m.at)}</span></span>` : `<span>${S.feed.kind === 'live' ? 'Live from Lichess' : 'Live, a few seconds behind'}</span>`);
     put($('status'), bits.join(''));
 
     // What fills the band: a top board and the race, both semifinals, or the final with its score
@@ -247,18 +271,16 @@
     const side = s => {
       const c = clock(g, s, state);
       const lost = g.res !== '*' && Core.SCORE[g.res][s === 'w' ? 0 : 1] === 0;
-      return `<div class="side"><span class="nm${lost ? ' lost' : ''}${fullName(g[s]).length > 17 ? ' long' : ''}">${esc(fullName(g[s]))}<small>${about(g[s], before)}</small></span><span class="sc ${c.cls}"${c.data || ''}>${c.text}</span></div>`;
+      return `<span class="side"><span class="nm${lost ? ' lost' : ''}${fullName(g[s]).length > 17 ? ' long' : ''}">${esc(fullName(g[s]))}<small>${about(g[s], before)}</small></span><span class="sc ${c.cls}"${c.data || ''}>${c.text}</span></span>`;
     };
-    const u = link(g.url), el = u ? 'a' : 'div';
-    return `<${el} class="card"${u ? ` href="${u}"` : ''}>${Board.svg(g.fen, g.last, esc(`${shortName(g.w)} against ${shortName(g.b)}`))}<div>${side('b')}${side('w')}${tag ? `<div class="bn"><span>${esc(tag)}</span>${g.res === '*' && state === 'live' ? '<b>Live</b>' : ''}</div>` : ''}</div></${el}>`;
+    return `<button type="button" class="card" data-g="${esc(g.id)}">${Board.svg(g.fen, g.last, esc(`${shortName(g.w)} against ${shortName(g.b)}`))}<span class="two">${side('b')}${side('w')}${tag ? `<span class="bn"><span>${esc(tag)}</span>${g.res === '*' && state === 'live' ? '<b>Live</b>' : ''}</span>` : ''}</span></button>`;
   }
 
   function row(g, state, before) {
     const s = Core.SCORE[g.res];
     const res = s ? `${points(s[0])} : ${points(s[1])}` : state === 'live' ? 'live' : 'v';
     const who = (p, i) => `<span class="${i ? 'b' : 'w'}"><b class="${s && s[i] === 0 ? 'lost' : ''}">${esc(fullName(p))}</b><small>${about(p, before)}</small></span>`;
-    const u = link(g.url), el = u && state !== 'next' ? 'a' : 'div';
-    return `<${el} class="row"${el === 'a' ? ` href="${u}"` : ''}>${who(g.w, 0)}<span class="r${!s && state === 'live' ? ' live' : ''}">${res}</span>${who(g.b, 1)}</${el}>`;
+    return `<button type="button" class="row" data-g="${esc(g.id)}">${who(g.w, 0)}<span class="r${!s && state === 'live' ? ' live' : ''}">${res}</span>${who(g.b, 1)}</button>`;
   }
 
   function drawMatchups() {
@@ -307,7 +329,10 @@
       const cells = x.cells.map(c => `<i class="${c.sudden ? 'sudden ' : ''}${c.live ? 'now' : c[side] === 1 || (c.sudden && x.winner === side) ? 'win' : ''}"${c.sudden ? ' title="Deciding game"' : ''}>${c[side] == null ? '' : points(c[side])}</i>`).join('');
       return `<div class="pr${cls}"><span class="sd">${seed && seed < 9 ? seed : ''}</span><span class="nm">${p ? esc(fullName(p)) : 'To be decided'}${p && p.fed ? ` <span class="fed">${esc(p.fed)}</span>` : ''}</span><span class="gs">${cells}</span><span class="tt">${x.started ? points(x[mine]) || '0' : ''}</span></div>`;
     };
-    const match = (x, title, at) => `<div class="match"><h3>${title}<span class="${x.live ? 'live' : ''}">${x.live ? 'Live' : x.winner ? 'Finished' : esc(local(at))}</span></h3>${line(x, 'a')}${line(x, 'b')}</div>`;
+    const match = (x, title, at) => {
+      const g = x.started && Core.gameToShow(x);
+      return `<div class="match"><h3>${title}<span class="${x.live ? 'live' : ''}">${x.live ? 'Live' : x.winner ? 'Finished' : esc(local(at))}</span></h3>${line(x, 'a')}${line(x, 'b')}${g ? `<button type="button" class="open" data-g="${esc(g.id)}">Open ${g.label.toLowerCase()}</button>` : ''}</div>`;
+    };
     const at = { sf: Date.parse(sec().semis), f: Date.parse(sec().final) };
     put($('tree'), b.sf.length ? `<div class="semis">${b.sf.map((x, i) => match(x, `Semifinal ${i + 1}`, at.sf)).join('')}</div><div class="join"></div>${match(b.final, 'Final', at.f)}` : '<p class="none">The bracket appears once there are standings.</p>');
     const done = m.rounds.filter(r => r.state === 'done').length, live = m.rounds.find(r => r.state === 'live');
@@ -319,7 +344,7 @@
 
   /* ---------- standings ---------- */
 
-  const gamesList = key => `<ol class="gl">${Core.playerGames(M().book, key).map(x => `<li><span class="rn">${esc(x.round)}</span><span class="ch ${x.color}" role="img" aria-label="${x.color === 'w' ? 'White' : 'Black'}"></span><span class="op">${esc(fullName(x.opp))}${x.absent ? ' <small>not played</small>' : ''}</span><b>${x.res == null ? '' : points(x.res)}</b></li>`).join('')}</ol>`;
+  const gamesList = key => `<ol class="gl">${Core.playerGames(M().book, key).map(x => `<li><button type="button" data-of="${esc(key)}" data-round="${esc(x.round)}"><span class="rn">${esc(x.round)}</span><span class="ch ${x.color}" role="img" aria-label="${x.color === 'w' ? 'White' : 'Black'}"></span><span class="op">${esc(fullName(x.opp))}${x.absent ? ' <small>not played</small>' : ''}</span><b>${x.res == null ? '' : points(x.res)}</b></button></li>`).join('')}</ol>`;
 
   function drawTable() {
     const m = M(), q = S.q.trim().toLowerCase();
@@ -385,7 +410,69 @@
     for (const k of ['open', 'women']) $(`sec-${k}`).setAttribute('aria-pressed', String(S.sec === k));
     if (!M()) { drawFormat(); drawSource(); return; }
     drawTop(); drawRounds(); drawMatchups(); drawBracket(); drawTable(); drawFormat(); drawSource();
+    if (view.id) view.draw();
   }
+
+  /* ---------- the game window ---------- */
+
+  // Where a game id belongs: the current boards, a round opened earlier, or the knockout
+  function findGame(id) {
+    const m = M();
+    if (!m) return null;
+    for (const r of m.ko || []) {
+      const g = (r.games || []).find(x => x.id === id);
+      if (g) return { game: g, state: r.state, title: `${Core.stageOf(r.label) === 'sf' ? 'Semifinal' : 'Final'}, ${Core.gameLabel(r.label).toLowerCase()}`, ko: Core.stageOf(r.label) };
+    }
+    for (const r of m.rounds) {
+      const g = [...(m.games[r.key] || []), ...(full[`${S.sec}-${r.key}`] || [])].find(x => x.id === id);
+      if (g) return { game: g, state: r.state, title: `Round ${r.key}`, key: r.key };
+    }
+    return null;
+  }
+
+  const view = GameView({
+    esc, link,
+    look(id) { const f = findGame(id); return f && { ...f, line: lines[id] || null }; },
+    // One player's strip above or below the board
+    strip(g, side, c) {
+      const p = g[side], done = g.res !== '*' && !c;
+      const right = done ? `<div class="clk res">${points(Core.SCORE[g.res][side === 'w' ? 0 : 1])}</div>`
+        : c && c.left != null ? `<div class="clk${c.run ? ' run' : ''}${c.left < 15 ? ' low' : ''}"${c.since ? ` data-left="${c.left * 100}" data-at="${c.since}"` : ''}>${mmss(c.left * 100)}</div>` : '';
+      return `<div class="pl"><div class="nm">${esc(fullName(p))}<small>${about(p)}</small></div>${right}</div>`;
+    },
+    watch(id, changed) {
+      const f = findGame(id);
+      if (!f || !S.feed) return () => {};
+      if (S.feed.kind === 'live') return S.feed.watchGame(f.game, g => {
+        const old = lines[id], n = g.m ? g.m.split(' ').length : 0;
+        // The first look takes the time of the last move from the round, later ones see the move arrive
+        const since = !old && f.game.think != null ? (Date.now() - M().at) / 1000 + f.game.think : old && old.list.length === n + 1 ? null : 1;
+        learn(id, g.m, g.c, g.res, since, Date.now());
+        changed();
+      });
+      // Boards being played arrive with the fast record. Finished rounds are fetched once.
+      const key = f.key || f.ko;
+      if (!lines[id]) S.feed.moves(S.sec, key).then(all => {
+        for (const [k, g] of Object.entries(all)) if (!lines[k]) learn(k, g.m, g.c, '', null, 0);
+        changed();
+      }).catch(() => {});
+      return () => {};
+    },
+  });
+
+  // A game from a player's list of results: its round may have to be loaded first
+  async function openFrom(player, round) {
+    const r = M().rounds.find(x => x.key === round), key = `${S.sec}-${round}`;
+    if (!M().games[round] && !full[key] && S.feed) try { full[key] = await S.feed.round(S.sec, r); } catch { return; }
+    const g = [...(M().games[round] || []), ...(full[key] || [])].find(x => [x.w, x.b].some(p => Core.keyOf(p) === player));
+    if (g) view.open(g.id);
+  }
+
+  document.addEventListener('click', e => {
+    const g = e.target.closest('[data-g]'), of = e.target.closest('[data-of]');
+    if (g) view.open(g.dataset.g);
+    else if (of) openFrom(of.dataset.of, of.dataset.round);
+  });
 
   /* ---------- loading more on demand ---------- */
 
@@ -434,7 +521,10 @@
   async function follow() {
     const mine = ++run, section = S.sec;
     if (!S.feed) return;
-    if (S.feed.kind === 'relay') { S.feed.watch(section, raw => take(section, raw), () => {}); return; }
+    if (S.feed.kind === 'relay') {
+      S.feed.watch(section, raw => { slow[section] = raw; combine(section); }, now => { fast[section] = now; combine(section); });
+      return;
+    }
     let fails = 0;
     while (mine === run) {
       await visible();

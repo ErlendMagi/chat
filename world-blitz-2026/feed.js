@@ -11,6 +11,7 @@ const Feeds = (() => {
   'use strict';
   const inNode = typeof module !== 'undefined';
   const C = inNode ? require('./core.js') : Core;
+  const V = inNode ? require('./moves.js') : Moves;
   const E = inNode ? require('./event.js') : EVENT;
 
   const MINUTE = 60e3;
@@ -19,15 +20,15 @@ const Feeds = (() => {
   function lichessClient(fetchImpl) {
     let queue = Promise.resolve();
     let quietUntil = 0;
-    const send = async path => {
+    const send = async (path, text) => {
       if (Date.now() < quietUntil) throw new Error('Lichess asked for a pause');
       const res = await fetchImpl(`https://lichess.org${path}`, { cache: 'no-store', headers: { Accept: 'application/json' } });
       if (res.status === 429) quietUntil = Date.now() + MINUTE + 1e3;
       if (!res.ok) throw new Error(`Lichess answered ${res.status} for ${path}`);
-      return res.json();
+      return text ? res.text() : res.json();
     };
-    return path => {
-      const job = queue.then(() => send(path));
+    return (path, text) => {
+      const job = queue.then(() => send(path, text));
       queue = job.catch(() => {});
       return job;
     };
@@ -140,16 +141,42 @@ const Feeds = (() => {
     }
 
     async round(sec, r) { return (await this.boards(r, 5e3, 20e3)).games; }
+
+    // Reads one game's moves until it is over: got({ m, c, res }). Returns a function that stops it.
+    watchGame(game, got) {
+      let on = true;
+      const [round, id] = game.url.split('/').slice(-2);
+      (async () => {
+        while (on) {
+          try {
+            const [g] = V.read(await this.get(`/api/study/${round}/${id}.pgn?clocks=true&comments=false&variations=false`, true));
+            if (on && g) got(g);
+            if (g && g.res !== '*') return;
+          } catch { /* the next pass tries again */ }
+          await new Promise(r => setTimeout(r, 2500));
+        }
+      })();
+      return () => { on = false; };
+    }
   }
 
-  // Documents: live/<section> holds a raw record, rounds/<section>-<n> all boards of a finished round.
-  // Written from the files that scripts/pull.js makes.
+  // Documents: live/<section> holds a raw record, now/<section> the fast record of the boards being played (see core.js),
+  // rounds/<section>-<n> all boards of a finished round and moves/<section>-<n> its moves.
+  // Written from the files that scripts/pull.js and scripts/follow.js make.
   class RelayFeed {
-    constructor(db) { this.kind = 'relay'; this.db = db; this.stop = null; }
+    constructor(db) { this.kind = 'relay'; this.db = db; this.stops = []; }
 
-    watch(sec, onRaw, onError) {
-      if (this.stop) this.stop();
-      this.stop = this.db.doc(`live/${sec}`).onSnapshot(s => { if (s.exists) onRaw(s.data()); }, onError);
+    watch(sec, onRaw, onNow) {
+      this.stops.forEach(f => f());
+      const follow = (path, got) => this.db.doc(path).onSnapshot(s => { if (s.exists) got(s.data()); }, () => {});
+      this.stops = [follow(`live/${sec}`, onRaw), follow(`now/${sec}`, onNow)];
+    }
+
+    // The moves of every game of a finished round: { id: { m, c } }
+    async moves(sec, key) {
+      const s = await this.db.doc(`moves/${sec}-${key}`).get(), out = {};
+      if (s.exists) for (const [id, c, m] of s.data().games) out[id] = { m, c };
+      return out;
     }
 
     async round(sec, r) {
