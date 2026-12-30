@@ -187,7 +187,7 @@ section { padding-block: clamp(32px, 4.6vw, 60px) }
 .g-head { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 10px 8px 20px; background: var(--deep) }
 .g-head h2 { font-size: 22px; font-stretch: 100% } .g-head p { color: var(--on-mute); font-size: 15px }
 .g-body { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 28px; padding: 0 20px 20px }
-.g-main { max-width: min(100%, 100dvh - 250px) }
+.g-main { max-width: min(100%, 100dvh - 290px) }
 .game button { color: var(--on) }
 .g-head button, .g-steps button { flex: none; display: grid; place-items: center; min-width: 48px; height: 48px; padding: 0; border: 0; border-radius: 6px; background: #0d2266 }
 .g-head button { background: none }
@@ -285,7 +285,7 @@ footer p + p { margin-top: 6px }
   .game[open] { display: flex; flex-direction: column }
   .g-head { padding: 6px 4px 4px 14px }
   .g-body { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 0 14px 14px }
-  .g-main { max-width: 100% }
+  .g-main { max-width: min(100%, 100dvh - 236px); width: 100%; margin-inline: auto }
   .g-side { flex: 1 }
   .g-steps { grid-template-columns: repeat(2, 52px) minmax(0, 1fr) repeat(3, 52px) }
   #g-moves { min-height: 94px; padding: 4px }

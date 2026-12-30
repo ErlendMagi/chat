@@ -16,7 +16,7 @@ const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // One broadcast round, kept current by its stream: first every game, then each game again after every move
 class Part {
-  constructor(id) { this.id = id; this.games = new Map(); this.touched = 0; this.on = true; this.abort = null; this.run(); }
+  constructor(id) { this.id = id; this.games = new Map(); this.since = Date.now(); this.touched = 0; this.on = true; this.abort = null; this.run(); }
 
   async run() {
     while (this.on) {
@@ -76,6 +76,8 @@ async function follow(sec) {
         }
         for (const p of want ? want.parts : []) if (!parts.has(p.id)) { say(sec, 'follows', p.label, p.id); parts.set(p.id, new Part(p.id)); }
         for (const [id, p] of parts) if (!want.parts.some(w => w.id === id)) { p.stop(); parts.delete(id); }
+        // A finished round has nothing more to say. Its games stay, its connection goes.
+        for (const w of want ? want.parts : []) { const p = parts.get(w.id); if (p && p.on && w.listed === 'done' && p.over() && Date.now() - p.touched > 20e3) { p.stop(); say(sec, 'has all of', w.label, w.id); } }
       } catch (e) { say(sec, e.message); }
       await sleep(8e3);
     }
@@ -84,7 +86,8 @@ async function follow(sec) {
   for (;; await sleep(1e3)) {
     if (!want) continue;
     const list = want.parts.map(w => ({ ...w, live: parts.get(w.id) })).filter(w => w.live && w.live.games.size);
-    if (!list.length) continue;
+    // A stream that has just opened is still sending the games one by one
+    if (!list.length || list.some(w => Date.now() - w.live.since < 6e3)) continue;
     const at = Date.now();
     const record = {
       at, key: want.key,
