@@ -204,6 +204,15 @@ test('a pairing set up by mistake does not replace the real final', () => {
   assert.deepEqual([early.final.a.name, early.final.b.name, early.final.started], ['W', 'X', false]);
 });
 
+test('games listed out of order are named in the order they are played', () => {
+  const [w, x, y, z] = ['W', 'X', 'Y', 'Z'].map((name, i) => ({ name, id: i + 1 }));
+  const game = (id, a, b, res, last = 'e2e4') => ({ id, w: a, b, res, last });
+  const semis = { label: 'Semifinals', state: 'done', games: ['a', 'b', 'c'].flatMap(k => [game(`1${k}`, w, z, '1-0'), game(`2${k}`, x, y, '1-0')]) };
+  const final = games => Core.bracket([w, x, y, z], [semis, { label: 'Finals', state: 'live', games }], true).final.games.map(g => [g.id, g.label, g.state]);
+  assert.deepEqual(final([game('f1', w, x, '1-0'), game('f2', x, w, '*', ''), game('f3', w, x, '*', ''), game('f4', x, w, '0-1')]),
+    [['f1', 'Game 1', 'done'], ['f4', 'Game 2', 'done'], ['f2', 'Game 3', 'next'], ['f3', 'Game 4', 'next']]);
+});
+
 test('games that are no longer needed are not listed', () => {
   const [w, x, y, z] = ['W', 'X', 'Y', 'Z'].map((name, i) => ({ name, id: i + 1 }));
   const game = (id, a, b, res, last = 'e2e4') => ({ id, w: a, b, res, last });

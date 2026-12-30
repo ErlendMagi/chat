@@ -21,11 +21,12 @@ class Part {
   constructor(id, ko) { this.id = id; this.ko = ko; this.games = new Map(); this.since = Date.now(); this.touched = 0; this.on = true; this.abort = null; this.run(); this.check(); }
 
   // The stream follows moves. It does not say when a result is entered by hand, such as a loss on time, or when a game
-  // that was set up by mistake is deleted. So while games lack a result the whole round is read again now and then.
+  // that was set up by mistake is deleted. And between two games a stream that has just opened can stay silent.
+  // So the whole round is read once at the start, and again now and then while games lack a result.
   async check() {
-    while (this.on) {
-      await sleep(12e3);
-      if (!this.on || (this.over() && !this.ko) || !this.games.size) continue;
+    for (let first = true; this.on; first = false) {
+      await sleep(first ? 500 : 12e3);
+      if (!this.on || (this.over() && !this.ko)) continue;
       try {
         const res = await fetch(`https://lichess.org/api/broadcast/round/${this.id}.pgn?clocks=true&comments=false`);
         if (!res.ok) continue;
@@ -33,6 +34,9 @@ class Part {
         for (const pgn of (await res.text()).split(/\n\n\n+/)) { const id = this.take(pgn, true); if (id) listed.add(id); }
         // The copy may be a little old, so a game that has only just appeared is left alone
         if (listed.size) for (const [id, g] of this.games) if (!listed.has(id) && Date.now() - g.met > 45e3) { this.games.delete(id); this.touched = Date.now(); }
+        // Lichess keeps the games of a match in the order they are played, which can change after they are first listed
+        const ids = [...this.games.keys()], order = [...[...listed].filter(id => this.games.has(id)), ...ids.filter(id => !listed.has(id))];
+        if (order.join() !== ids.join()) { this.games = new Map(order.map(id => [id, this.games.get(id)])); this.touched = Date.now(); }
       } catch { /* next time */ }
     }
   }
@@ -114,6 +118,8 @@ async function follow(sec) {
     const list = want.parts.map(w => ({ ...w, live: parts.get(w.id) })).filter(w => w.live && w.live.games.size);
     // A stream that has just opened is still sending the games one by one
     if (!list.length || list.some(w => Date.now() - w.live.since < 6e3)) continue;
+    // Better a little late than without a round that is being played
+    if (want.parts.some(w => { const p = parts.get(w.id); return w.listed !== 'next' && (!p || (!p.games.size && Date.now() - p.since < 40e3)); })) continue;
     const at = Date.now();
     const record = {
       sec, at, key: want.key,

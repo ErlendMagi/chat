@@ -278,9 +278,16 @@ const Core = (() => {
             const [a, b] = seedOf(g.w) <= seedOf(g.b) ? [g.w, g.b] : [g.b, g.w];
             found.push(m = { a, b, list: [] });
           }
-          const label = gameLabel(r.label, m.list.length);
-          m.list.push({ ...g, state: gameState(g, r.state), sudden: label === 'Deciding game', label });
+          m.list.push([g, r]);
         }
+      }
+      // A game is named by its place in the match. The feed can list them out of order, so played ones go first.
+      const begun = ([g]) => !!(g.last || SCORE[g.res]);
+      for (const m of found) {
+        m.list = m.list.sort((x, y) => begun(y) - begun(x)).map(([g, r], i) => {
+          const label = gameLabel(r.label, i);
+          return { ...g, state: gameState(g, r.state), sudden: label === 'Deciding game', label };
+        });
       }
       // A game without a result is over all the same once a later one has begun
       for (const m of found) m.list.forEach((g, i) => { if (g.state === 'live' && m.list.slice(i + 1).some(x => x.state !== 'next')) g.state = 'done'; });
