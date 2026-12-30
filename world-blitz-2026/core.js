@@ -110,16 +110,21 @@ const Core = (() => {
 
   /* ---------- standings ----------
      Lichess lets any site read its games but not its standings, so they are worked out here.
-     A book holds everything needed: { players: { key: {...} }, results: { "16": [[white, black, "1-0"], ...] } } */
+     A book holds everything needed: { players: { key: {...} }, results: { "16": [[white, black, "1-0"], ...] } }
+     A fourth item, 1, marks a game that was decided because the opponent never appeared. */
 
   const keyOf = p => String(p.id || p.name);
+
+  // Decided while still on move 1, so Black never made a move
+  const noShow = g => g.res !== '*' && / 1$/.test(g.fen);
 
   // Files the results of one round in the book
   function record(book, round, games) {
     for (const g of games)
       for (const p of [g.w, g.b])
         if (p.name) book.players[keyOf(p)] = { id: p.id, name: p.name, title: p.title, fed: p.fed, rating: p.rating };
-    book.results[round] = games.filter(g => g.w.name && g.b.name).map(g => [keyOf(g.w), keyOf(g.b), g.res]);
+    book.results[round] = games.filter(g => g.w.name && g.b.name)
+      .map(g => (noShow(g) ? [keyOf(g.w), keyOf(g.b), g.res, 1] : [keyOf(g.w), keyOf(g.b), g.res]));
   }
 
   // Rating points above the average opponent for a score of 50, 51 ... 100 percent (FIDE table 8.1.1)
@@ -138,13 +143,13 @@ const Core = (() => {
     const rows = {};
     for (const [key, p] of Object.entries(book.players)) rows[key] = { ...p, key, pts: 0, won: 0, drawn: 0, lost: 0, met: [] };
     for (const round of Object.values(book.results))
-      for (const [w, b, res] of round) {
+      for (const [w, b, res, absent] of round) {
         const s = SCORE[res];
         if (!s) continue;
         for (const [me, opp, x] of [[rows[w], rows[b], s[0]], [rows[b], rows[w], s[1]]]) {
           me.pts += x;
           me[x === 1 ? 'won' : x ? 'drawn' : 'lost']++;
-          me.met.push([opp, x]);
+          me.met.push([opp, x, absent]);
         }
       }
     const list = Object.values(rows);
@@ -154,7 +159,9 @@ const Core = (() => {
       r.bh = sum(theirPoints);
       r.bh1 = cutLowest(theirPoints);
       r.aro = r.played > 1 ? Math.round(cutLowest(theirRatings) / (r.played - 1)) : 0;
-      r.perf = r.played ? performance(sum(theirRatings) / r.played, r.pts / r.played) : 0;
+      // Points against someone who never appeared say nothing about strength
+      const real = r.met.filter(([, , absent]) => !absent);
+      r.perf = real.length ? performance(sum(real.map(([o]) => o.rating)) / real.length, sum(real.map(([, x]) => x)) / real.length) : 0;
     }
     const direct = (a, b) => { const g = a.met.find(([o]) => o === b); return g ? 1 - 2 * g[1] : 0; };
     list.sort((a, b) => b.pts - a.pts || b.bh1 - a.bh1 || b.bh - a.bh || b.aro - a.aro || direct(a, b) || b.rating - a.rating);
@@ -180,14 +187,14 @@ const Core = (() => {
     return games.slice().sort((a, b) => stake(b) - stake(a));
   }
 
-  // One player's games in order: [{ round, color, opp, res }]
+  // One player's games in order: [{ round, color, opp, res, absent }]
   function playerGames(book, key) {
     const out = [];
     for (const [round, games] of Object.entries(book.results).sort((a, b) => a[0] - b[0]))
-      for (const [w, b, res] of games) {
+      for (const [w, b, res, absent] of games) {
         if (w !== key && b !== key) continue;
         const white = w === key, s = SCORE[res];
-        out.push({ round, color: white ? 'w' : 'b', opp: book.players[white ? b : w], res: s ? s[white ? 0 : 1] : null });
+        out.push({ round, color: white ? 'w' : 'b', opp: book.players[white ? b : w], res: s ? s[white ? 0 : 1] : null, absent: !!absent });
       }
     return out;
   }

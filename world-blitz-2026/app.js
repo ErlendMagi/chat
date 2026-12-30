@@ -319,7 +319,7 @@
 
   /* ---------- standings ---------- */
 
-  const gamesList = key => `<ol class="gl">${Core.playerGames(M().book, key).map(x => `<li><span class="rn">${esc(x.round)}</span><span class="ch ${x.color}" role="img" aria-label="${x.color === 'w' ? 'White' : 'Black'}"></span><span class="op">${esc(fullName(x.opp))}</span><b>${x.res == null ? '' : points(x.res)}</b></li>`).join('')}</ol>`;
+  const gamesList = key => `<ol class="gl">${Core.playerGames(M().book, key).map(x => `<li><span class="rn">${esc(x.round)}</span><span class="ch ${x.color}" role="img" aria-label="${x.color === 'w' ? 'White' : 'Black'}"></span><span class="op">${esc(fullName(x.opp))}${x.absent ? ' <small>not played</small>' : ''}</span><b>${x.res == null ? '' : points(x.res)}</b></li>`).join('')}</ol>`;
 
   function drawTable() {
     const m = M(), q = S.q.trim().toLowerCase();

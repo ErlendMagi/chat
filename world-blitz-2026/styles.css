@@ -192,6 +192,7 @@ tr.games td { height: auto; padding: 4px 0 18px; background: none }
 .gl li { display: grid; grid-template-columns: 26px 16px minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 36px; border-bottom: 1px solid var(--line); font-size: 15px }
 .gl .rn { color: var(--mute); text-align: right }
 .gl .ch { width: 14px; height: 14px; border-radius: 3px; border: 1.5px solid var(--ink) } .gl .ch.b { background: var(--ink) } .gl .ch.w { background: #fff }
+.gl small { color: var(--mute) }
 .gl .op { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
 /* ---------- format ---------- */

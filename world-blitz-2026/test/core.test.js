@@ -80,7 +80,7 @@ test('a game that is no longer needed does not keep the match alive', () => {
 test('standings order: points, Buchholz Cut 1, Buchholz, opponent rating, direct encounter', () => {
   const [W, X, Y, Z] = ['W', 'X', 'Y', 'Z'].map((name, i) => ({ name, id: i + 1, rating: 2700 - i * 100, title: 'GM', fed: 'FID' }));
   const book = { players: {}, results: {} };
-  const play = (w, b, res) => ({ w, b, res });
+  const play = (w, b, res) => ({ w, b, res, fen: '8/8/4k3/8/8/4K3/8/8 w - - 0 60' });
   Core.record(book, '1', [play(W, X, '1-0'), play(Y, Z, '½-½')]);
   Core.record(book, '2', [play(Y, W, '1-0'), play(Z, X, '0-1')]);
   Core.record(book, '3', [play(W, Z, '*'), play(X, Y, '*')]);
@@ -91,6 +91,21 @@ test('standings order: points, Buchholz Cut 1, Buchholz, opponent rating, direct
   assert.deepEqual(Core.pointsBefore(book, '2'), { 1: 1, 2: 0, 3: 0.5, 4: 0.5 });
   assert.deepEqual(Core.playerGames(book, '1').map(x => [x.round, x.color, x.opp.name, x.res]), [['1', 'w', 'X', 1], ['2', 'b', 'Y', 0], ['3', 'w', 'Z', null]]);
   assert.deepEqual(Core.byStake([play(X, Y, '*'), play(W, Z, '*')], { 1: 2, 2: 0, 3: 1, 4: 0 }).map(x => x.w.name), ['W', 'X']);
+});
+
+test('a win against someone who never appeared counts as points, not as performance', () => {
+  const [W, X, Y] = ['W', 'X', 'Y'].map((name, i) => ({ name, id: i + 1, rating: 2700 - i * 100, title: 'GM', fed: 'FID' }));
+  const book = { players: {}, results: {} };
+  const oneMove = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+  Core.record(book, '1', [{ w: W, b: X, res: '1-0', fen: oneMove }]);
+  Core.record(book, '2', [{ w: Y, b: W, res: '½-½', fen: '8/8/4k3/8/8/4K3/8/8 w - - 0 60' }]);
+  const [w, , x] = Core.standings(book).sort((a, b) => a.id - b.id).map((r, i, all) => all[[0, 2, 1][i]]);
+  assert.deepEqual([w.pts, w.perf], [1.5, 2500]);
+  assert.deepEqual([x.pts, x.played, x.perf], [0, 1, 0]);
+  assert.deepEqual(Core.playerGames(book, '1').map(g => g.absent), [true, false]);
+  // The first move of a running game is not a no-show
+  Core.record(book, '3', [{ w: W, b: X, res: '*', fen: oneMove }]);
+  assert.equal(book.results['3'][0].length, 3);
 });
 
 test('swiss phase: live round, projected bracket, boards from both groups', async () => {
