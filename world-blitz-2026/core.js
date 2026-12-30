@@ -253,7 +253,7 @@ const Core = (() => {
   // The game of a match to put on the big board: the one being played, else the last one with a result
   function gameToShow(m) {
     const ended = m.games.filter(g => SCORE[g.res]);
-    return (!m.winner && m.games.find(g => g.state === 'live' && !SCORE[g.res])) || ended[ended.length - 1] || m.games[0] || null;
+    return (!m.winner && m.games.filter(g => g.state === 'live' && !SCORE[g.res]).pop()) || ended[ended.length - 1] || m.games[0] || null;
   }
 
   const stageOf = name => (/semi/i.test(name) ? 'sf' : /final/i.test(name) ? 'f' : null);
@@ -282,6 +282,8 @@ const Core = (() => {
           m.list.push({ ...g, state: gameState(g, r.state), sudden: label === 'Deciding game', label });
         }
       }
+      // A game without a result is over all the same once a later one has begun
+      for (const m of found) m.list.forEach((g, i) => { if (g.state === 'live' && m.list.slice(i + 1).some(x => x.state !== 'next')) g.state = 'done'; });
       return found.map(m => ({ ...playMatch(m.a, m.b, m.list), seedA: seedOf(m.a) + 1, seedB: seedOf(m.b) + 1 }))
         .sort((x, y) => x.seedA - y.seedA);
     };

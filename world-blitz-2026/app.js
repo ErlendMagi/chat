@@ -216,7 +216,8 @@
     const next = slots.find(s => (fresh ? upcoming(s.key) : s.at > Date.now()));
     const on = m.bracket.final.live ? 'The final' : koLive ? 'The semifinals' : live ? `Round ${live.key} of ${m.total}` : '';
     const are = koLive && !m.bracket.final.live ? ['are', 'were'] : ['is', 'was'];
-    const now = m.phase === 'done' ? 'The championship is over' : on && `${on} ${are[fresh ? 0 : 1]} being played${fresh ? '' : ' at the last update'}`;
+    const between = !on && fresh && (m.phase === 'sf' && m.bracket.sf.some(x => !x.winner) ? 'Semifinals, between two games' : m.phase === 'f' ? 'Final, between two games' : '');
+    const now = m.phase === 'done' ? 'The championship is over' : between || on && `${on} ${are[fresh ? 0 : 1]} being played${fresh ? '' : ' at the last update'}`;
     const bits = [];
     if (now) bits.push(`<span><i class="dot${(live || koLive) && fresh ? '' : ' off'}"></i><b>${now}</b></span>`);
     if (next && m.phase !== 'done') bits.push(next.at > Date.now()
@@ -544,7 +545,7 @@
       } catch { S.trouble = true; fails++; drawSource(); if (M()) drawTop(); }
       const m = model[section];
       const busy = m && (m.rounds.some(r => r.state === 'live') || (m.ko || []).some(r => r.state === 'live'));
-      await sleep(fails ? Math.min(60e3, 8e3 * 2 ** fails) : busy ? 6e3 : 20e3);
+      await sleep(fails ? Math.min(60e3, 8e3 * 2 ** fails) : m && ['sf', 'f'].includes(m.phase) ? 2e3 : busy ? 4e3 : 15e3);
     }
   }
 

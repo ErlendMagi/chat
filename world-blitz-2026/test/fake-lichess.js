@@ -62,6 +62,7 @@ function fake(phase, now = Date.now()) {
 
   return path => {
     let m;
+    if ((m = /^\/api\/broadcast\/round\/K(\d+)\.pgn/.exec(path))) return pgn(ko[m[1]][2], koInfo(+m[1]).url);
     path = path.replace(/-\/-\/(vHMreyUz|MD0ZWV4s)$/, '-/-/R1a');
     if ((m = /^\/api\/broadcast\/(\w{8})$/.exec(path))) {
       const list = m[1] === 'KOOPEN01' ? ko.map((_, i) => koInfo(i)) : Array.from({ length: rounds }, (_, i) => info(i + 1, m[1] === 'TOPOPEN2' ? 'b' : 'a'));
@@ -74,4 +75,17 @@ function fake(phase, now = Date.now()) {
   };
 }
 
-module.exports = { fake, NAMES };
+// The games of a knockout round as Lichess writes them down
+const pgn = (games, url) => games.map(g => {
+  const [w, b] = g.players, tag = (k, v) => `[${k} "${v}"]\n`, side = (n, p) => tag(n, p.name) + tag(`${n}Elo`, p.rating) + tag(`${n}Title`, p.title) + tag(`${n}FideId`, p.fideId);
+  const res = g.status.replace('½-½', '1/2-1/2');
+  return `${tag('Event', 'Fake')}${side('White', w)}${side('Black', b)}${tag('Result', res)}${tag('GameURL', `${url}/${g.id}`)}\n1. e4 { [%clk 0:02:58] } 1... e5 { [%clk 0:02:55] } 2. Nf3 { [%clk 0:01:50] } 2... Nc6 { [%clk 0:00:12] } 3. Bb5 { [%clk 0:01:41] } ${res}\n\n\n`;
+}).join('');
+
+// Stands in for fetch: answer is what fake() returned, or any function from a path to data
+const fakeFetch = answer => async url => {
+  const data = answer(url.replace('https://lichess.org', ''));
+  return { ok: data != null, status: data != null ? 200 : 404, json: async () => data, text: async () => data };
+};
+
+module.exports = { fake, fakeFetch, NAMES };

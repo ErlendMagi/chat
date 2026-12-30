@@ -117,7 +117,8 @@ const Moves = (() => {
         if (t && clocks.length) clocks[clocks.length - 1] = t[1] * 3600 + t[2] * 60 + +t[3];
       }
       const url = tags.GameURL || tags.ChapterURL || '';
-      out.push({ id: url.split('/').pop(), white: tags.WhiteFideId || tags.White || '', black: tags.BlackFideId || tags.Black || '', res: (tags.Result || '*').replace('1/2-1/2', '½-½'), m: sans.join(' '), c: packClocks(clocks) });
+      const who = side => ({ id: +tags[`${side}FideId`] || 0, name: tags[side] || '', title: tags[`${side}Title`] || '', rating: +tags[`${side}Elo`] || 0, fed: '' });
+      out.push({ id: url.split('/').pop(), url, w: who('White'), b: who('Black'), white: tags.WhiteFideId || tags.White || '', black: tags.BlackFideId || tags.Black || '', res: (tags.Result || '*').replace('1/2-1/2', '½-½'), m: sans.join(' '), c: packClocks(clocks) });
     }
     return out;
   }

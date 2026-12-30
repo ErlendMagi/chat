@@ -16,7 +16,20 @@ const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // One broadcast round, kept current by its stream: first every game, then each game again after every move
 class Part {
-  constructor(id) { this.id = id; this.games = new Map(); this.since = Date.now(); this.touched = 0; this.on = true; this.abort = null; this.run(); }
+  constructor(id) { this.id = id; this.games = new Map(); this.since = Date.now(); this.touched = 0; this.on = true; this.abort = null; this.run(); this.check(); }
+
+  // The stream follows moves. A result entered by hand afterwards, such as a loss on time, may never come through it,
+  // so while games lack a result the whole round is read again now and then.
+  async check() {
+    while (this.on) {
+      await sleep(12e3);
+      if (!this.on || this.over() || !this.games.size) continue;
+      try {
+        const res = await fetch(`https://lichess.org/api/broadcast/round/${this.id}.pgn?clocks=true&comments=false`);
+        if (res.ok) for (const pgn of (await res.text()).split(/\n\n\n+/)) this.take(pgn, true);
+      } catch { /* next time */ }
+    }
+  }
 
   async run() {
     while (this.on) {
@@ -35,11 +48,13 @@ class Part {
     }
   }
 
-  take(pgn) {
+  take(pgn, checking) {
     const [g] = V.read(pgn.replace(/^\s+/, ''));
     if (!g || !g.id) return;
     const old = this.games.get(g.id), plies = g.m ? g.m.split(' ').length : 0;
     if (old && old.m === g.m && old.res === g.res) return;
+    // The copy read for checking can be older than what the stream has already brought
+    if (checking && old && (plies < old.plies || (g.res === '*' && old.res !== '*'))) return;
     // When a move arrives we know when it was made. For a game first seen halfway we do not.
     this.games.set(g.id, { ...g, plies, movedAt: old ? (plies !== old.plies ? Date.now() : old.movedAt) : 0 });
     this.touched = Date.now();

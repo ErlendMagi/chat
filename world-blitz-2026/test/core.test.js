@@ -3,17 +3,12 @@ const assert = require('node:assert/strict');
 const Core = require('../core.js');
 const EVENT = require('../event.js');
 const { LichessFeed } = require('../feed.js');
-const { fake } = require('./fake-lichess.js');
+const { fake, fakeFetch } = require('./fake-lichess.js');
 
 const build = async phase => {
   const answer = fake(phase);
   const asked = [];
-  const feed = new LichessFeed(async url => {
-    const path = url.replace('https://lichess.org', '');
-    asked.push(path);
-    const json = answer(path);
-    return { ok: !!json, status: json ? 200 : 404, json: async () => json };
-  });
+  const feed = new LichessFeed(fakeFetch(path => { asked.push(path); return answer(path); }));
   const raw = await feed.refresh('open');
   const swissDone = raw.rounds.filter(r => r.state === 'done').length >= 19;
   const table = Core.standings(raw.book);
@@ -164,16 +159,29 @@ test('a pause between knockout games is not taken for the end', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-30T14:40:00Z') });
   const answer = fake('sf');
   let more = false;
-  const feed = new LichessFeed(async url => {
-    const path = url.replace('https://lichess.org', ''), json = structuredClone(answer(path));
-    if (path === '/api/broadcast/KOOPEN01') json.rounds = [{ id: 'KALL', name: 'Semifinals', ongoing: true, url: 'https://lichess.org/broadcast/x/y/KALL' }];
-    if (path.endsWith('/KALL')) return { ok: true, status: 200, json: async () => ({ round: { id: 'KALL', name: 'Semifinals', ongoing: true, url: 'https://lichess.org/broadcast/x/y/KALL' }, games: [...answer('/api/broadcast/-/-/K0').games, ...(more ? answer('/api/broadcast/-/-/K1').games : [])] }) };
-    return { ok: true, status: 200, json: async () => json };
-  });
-  assert.equal((await feed.refresh('open')).ko[0].games.length, 2);
+  // Lichess calls the whole stage finished as soon as every game listed so far has ended
+  const feed = new LichessFeed(fakeFetch(path => {
+    if (path.startsWith('/api/broadcast/round/KALL.pgn')) return answer('/api/broadcast/round/K0.pgn') + (more ? answer('/api/broadcast/round/K2.pgn') : '');
+    const json = structuredClone(answer(path));
+    if (path === '/api/broadcast/KOOPEN01') json.rounds = [{ id: 'KALL', name: 'Semifinals', finished: true, url: 'https://lichess.org/broadcast/x/y/KALL' }];
+    return json;
+  }));
+  const first = await feed.refresh('open');
+  assert.deepEqual([first.ko[0].games.length, first.ko[0].state], [2, 'done']);
   more = true;
   t.mock.timers.tick(7e3);
-  assert.equal((await feed.refresh('open')).ko[0].games.length, 4);
+  const then = await feed.refresh('open');
+  assert.deepEqual([then.ko[0].games.length, then.ko[0].state], [4, 'live']);
+  const game = then.ko[0].games[3];
+  assert.deepEqual([game.w.name, game.w.fed, game.w.clock, game.b.clock, game.last], [game.w.name, then.book.players[game.w.id].fed, 10100, 1200, 'f1b5']);
+});
+
+test('an old game without a result does not hide the one being played', () => {
+  const [w, x, y, z] = ['W', 'X', 'Y', 'Z'].map((name, i) => ({ name, id: i + 1 }));
+  const b = Core.bracket([w, x, y, z], [{ label: 'Semifinals', state: 'live', games: [
+    { id: 'a1', w, b: z, res: '*', last: 'e2e4' }, { id: 'a2', w: z, b: w, res: '*', last: 'd2d4' }] }], true);
+  assert.deepEqual(b.sf[0].games.map(g => g.state), ['done', 'live']);
+  assert.equal(Core.gameToShow(b.sf[0]).id, 'a2');
 });
 
 test('knockout phases follow the games', async () => {

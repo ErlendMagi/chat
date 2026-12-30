@@ -93,6 +93,26 @@ const Feeds = (() => {
       return { games: got.flatMap(g => g.games), over: got.length > 0 && got.every(g => g.over) };
     }
 
+    // The games of a knockout round. Lichess marks the round finished between two games and then serves its data from a
+    // cache for half an hour, so here the move file is read instead, which stays current.
+    async stage(r, players) {
+      const have = this.parts.get(r.id), known = (have && have.known) || {};
+      const read = V.read(await this.get(`/api/broadcast/round/${r.id}.pgn?clocks=true&comments=false`, true)), now = {};
+      const games = read.map(g => {
+        const { list } = V.line(g.m), n = list.length - 1, old = known[g.id];
+        // The time of a move is known only if it was seen to arrive
+        now[g.id] = { n, at: old ? (old.n === n ? old.at : Date.now()) : 0 };
+        const left = k => { const t = V.clockAt(g.c, k); return t == null ? null : t * 100; };
+        const who = (p, clock) => ({ ...p, ...players[C.keyOf(p)], clock });
+        return {
+          id: g.id, w: who(g.w, left(n % 2 ? n : n - 1)), b: who(g.b, left(n % 2 ? n - 1 : n)), res: g.res, fen: V.fen(list[n], n), last: V.uci(list[n]),
+          think: now[g.id].at ? (Date.now() - now[g.id].at) / 1000 : -1, url: g.url || `${r.url}/${g.id}`,
+        };
+      });
+      this.parts.set(r.id, { known: now });
+      return games;
+    }
+
     // One pass over a section. Calls emit(raw) as soon as there is something worth showing, and again at the end.
     async refresh(sec, emit) {
       const mine = (await this.list()).filter(t => t.section === sec);
@@ -129,10 +149,8 @@ const Feeds = (() => {
         for (const r of await this.rounds(t.id, swissOver ? 20e3 : 10 * MINUTE)) {
           let state = C.roundState(r), list = [];
           if (state !== 'next' || (swissOver && !ahead)) {
-            // Between two games every game listed so far has ended, but more will follow
-            const p = await this.part(r.id, state === 'live' ? 0 : 10e3, state === 'done' ? Infinity : 0);
-            list = p.games;
-            if (p.state !== 'next') state = p.state;
+            list = await this.stage(r, st.book.players);
+            if (list.some(g => g.last)) state = state === 'done' && list.every(g => g.res !== '*') ? 'done' : 'live';
           }
           if (state === 'next') ahead = true;
           played.push({ label: r.name, state, at: r.startsAt || null, url: r.url, games: list });
@@ -212,13 +230,14 @@ const Feeds = (() => {
         this.db.doc(`live/${sec}`).onSnapshot(s => { if (s.exists) onRaw(s.data()); }, () => {}),
         records.onSnapshot(take, () => {}),
       ];
-      // Without a realtime connection the database reports changes only every half minute. During play, ask.
+      // Without a realtime connection the database reports changes only every half minute. So during play the page asks
+      // for itself whenever it has heard nothing for 3 seconds.
       const timer = setInterval(() => {
-        const live = newest && newest.parts.some(p => p.state === 'live');
-        if (!live || document.hidden || Date.now() - heard < 11e3) return;
+        const live = newest && newest.games.some(g => g[4] === '*');
+        if (!live || document.hidden || Date.now() - heard < 3e3) return;
         heard = Date.now();
         records.get().then(take).catch(() => {});
-      }, 3e3);
+      }, 1e3);
       this.stops.push(() => clearInterval(timer));
     }
 

@@ -10,6 +10,7 @@ const GameView = ({ look, watch, strip, esc, link, mmss }) => {
   let into = 0;              // seconds since that position arose, while replaying
   let beat = null, last = 0; // the running replay
   let speed = 1, known = null, dragging = false;
+  let seen = null, chase = null;   // moves that arrived together are shown one by one: the one shown now, and the timer
 
   const icon = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
   $('g-prev').innerHTML = icon('M15 5l-8 7 8 7');
@@ -37,6 +38,7 @@ const GameView = ({ look, watch, strip, esc, link, mmss }) => {
     const first = side === 'w' ? 1 : 2, mine = (at % 2 === 1) === (side === 'w') ? at : at - 1, thinks = (at % 2 === 0) === (side === 'w');
     const left = mine >= first ? Moves.clockAt(f.line.c, mine) : known.begin[first - 1];
     if (left == null) return { left: null };
+    if (ply == null && at < f.end) return { left, run: thinks };   // still catching up
     if (ply == null) return { left, run: thinks && f.live, since: thinks && f.live ? f.line.movedAt : null };
     return { left: Math.max(0, left - (thinks ? into : 0)), run: thinks };
   }
@@ -64,10 +66,17 @@ const GameView = ({ look, watch, strip, esc, link, mmss }) => {
     if (el && c.left != null) { const t = mmss(c.left * 100); if (el.textContent !== t) el.textContent = t; el.classList.toggle('low', c.left < 15); }
   }
 
+  function catchUp(f) {
+    if (ply != null || !f.live || seen == null || f.end - seen < 2 || f.end - seen > 12) { seen = f.end; clearInterval(chase); chase = null; return; }
+    seen++;
+    if (!chase) chase = setInterval(draw, 300);
+  }
+
   function draw() {
     const f = facts();
     if (!f) return;
-    const at = ply == null ? f.end : Math.min(ply, f.end), pos = f.line && f.line.list[at];
+    catchUp(f);
+    const at = ply == null ? seen : Math.min(ply, f.end), pos = f.line && f.line.list[at];
     $('g-title').textContent = f.title;
 
     const over = ply == null && f.game.res !== '*';
@@ -131,6 +140,7 @@ const GameView = ({ look, watch, strip, esc, link, mmss }) => {
   function open(next) {
     if (stop) stop();
     pause();
+    clearInterval(chase); chase = null; seen = null;
     id = next; ply = null; into = 0; flip = false; known = null; $('g-moves')._html = null;
     if (!box.open) { box.showModal(); document.documentElement.classList.add('still'); }
     draw();   // after opening, because a hidden list cannot scroll to its newest move
@@ -138,7 +148,7 @@ const GameView = ({ look, watch, strip, esc, link, mmss }) => {
   }
 
   box.addEventListener('close', () => {
-    pause();
+    pause(); clearInterval(chase); chase = null;
     if (stop) stop();
     stop = null; id = null;
     document.documentElement.classList.remove('still');
