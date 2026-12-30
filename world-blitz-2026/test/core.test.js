@@ -147,6 +147,21 @@ test('finished rounds are not asked for twice, and requests go one at a time', a
   assert.equal(most, 1);
 });
 
+test('when the next round starts, the boards of the last one are not left half played', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-30T12:10:00Z') });
+  let phase = 'swiss';
+  const feed = new LichessFeed(async url => ({ ok: true, status: 200, json: async () => fake(phase)(url.replace('https://lichess.org', '')) }));
+  const before = await feed.refresh('open');
+  assert.ok(before.games['16'].some(g => g.res === '*'));
+  phase = 'cut';
+  t.mock.timers.tick(5 * 60e3);
+  const after = await feed.refresh('open');
+  assert.equal(after.games['16'], undefined);
+  assert.equal(after.whole.length, 19);
+  const games = await feed.round('open', after.rounds[15]);
+  assert.ok(games.length === 20 && games.every(g => g.res !== '*'));
+});
+
 test('a 429 keeps the page away from Lichess for a minute', async () => {
   let calls = 0;
   const feed = new LichessFeed(async () => { calls++; return { ok: false, status: 429 }; });

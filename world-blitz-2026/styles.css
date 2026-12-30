@@ -133,6 +133,7 @@ section { padding-block: clamp(32px, 4.6vw, 60px) }
 .side { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center }
 .side .nm { font-weight: 620; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .side .nm small { display: block; font-size: 13px; font-weight: 450; color: var(--mute) }
+.side .long { font-stretch: 80% }
 .side .sc { font-size: 21px; font-weight: 720; line-height: 1 }
 .side .run { background: var(--ink); color: var(--bg); padding: 5px 6px; border-radius: 4px; margin-right: -2px }
 .side .low { background: var(--red); color: light-dark(#fff, #1c0500); padding: 5px 6px; border-radius: 4px; margin-right: -2px }
@@ -238,7 +239,8 @@ footer p + p { margin-top: 6px }
   .join::after { display: none }
   .semis { gap: 12px }
   .match { padding-inline: 12px }
-  .race li { grid-template-columns: 24px minmax(0, 1fr) auto 44px; gap: 8px }
+  .race li { grid-template-columns: 24px minmax(0, 1fr) auto 46px; gap: 8px }
+  .race .pt { font-size: 22px }
   .row { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); gap: 4px }
   .card { grid-template-columns: 100px minmax(0, 1fr) }
   .prizes { gap: 6px } .prizes b { font-size: 16px; font-stretch: 84% }

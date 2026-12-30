@@ -43,7 +43,8 @@ const Feeds = (() => {
       this.parts = new Map();            // broadcast round id -> { at, games, state, over }
       this.state = {};
       for (const [sec, raw] of Object.entries(saved || {}))
-        this.state[sec] = { book: raw.book, whole: new Set(raw.whole), games: { ...raw.games } };
+        this.state[sec] = { book: raw.book, whole: new Set(raw.whole) };
+      this.restAge = 25e3;               // how old the lower boards of a live round may be
     }
 
     // The group of a known round names every other broadcast of the event
@@ -93,45 +94,47 @@ const Feeds = (() => {
     // One pass over a section. Calls emit(raw) as soon as there is something worth showing, and again at the end.
     async refresh(sec, emit) {
       const mine = (await this.list()).filter(t => t.section === sec);
-      const st = this.state[sec] = this.state[sec] || { book: { players: {}, results: {} }, whole: new Set(), games: {} };
+      const st = this.state[sec] = this.state[sec] || { book: { players: {}, results: {} }, whole: new Set() };
+      const games = {};                  // only the rounds being shown now; older ones come from round()
       const swiss = [];
       for (const [i, t] of mine.filter(t => t.stage === 'swiss').entries())
         swiss.push({ ...t, rounds: await this.rounds(t.id, i ? 60 * MINUTE : 30e3) });
       const rounds = C.mergeRounds(swiss, E.sections[sec]);
       const done = rounds.filter(r => r.state === 'done');
       let ko = st.ko || [];
-      const raw = () => ({ at: Date.now(), rounds, ko, book: st.book, whole: [...st.whole], games: st.games });
+      const raw = () => ({ at: Date.now(), rounds, ko, book: st.book, whole: [...st.whole], games });
       const read = async (r, topAge, restAge, keep) => {
-        const { games, over } = await this.boards(r, topAge, restAge);
-        if (keep) st.games = { ...st.games, [r.key]: games };
-        if (games.length) C.record(st.book, r.key, games);
+        const { games: all, over } = await this.boards(r, topAge, restAge);
+        if (keep) games[r.key] = all;
+        if (all.length) C.record(st.book, r.key, all);
         if (over && r.state === 'done') st.whole.add(r.key);
       };
 
       // What is being played comes first, then the next pairings, then results that are still missing
       const live = rounds.filter(r => r.state === 'live');
       const next = rounds.find(r => r.state === 'next'), last = done[done.length - 1];
-      for (const r of live) await read(r, 0, 25e3, true);
+      for (const r of live) await read(r, 0, this.restAge, true);
       if (next && !live.length) await read(next, 10e3, 25e3, true);
       if (last && !live.length) await read(last, 20e3, 20e3, true);
-      if (emit) emit(raw());
+      // Standings with a round missing would be wrong, so nothing is shown before the results are complete
+      if (emit && done.every(r => st.whole.has(r.key))) emit(raw());
       for (const r of done) if (!st.whole.has(r.key)) await read(r, 20e3, 20e3, false);
 
       const swissOver = rounds.length > 0 && rounds.every(r => r.state === 'done');
-      const list = [];
+      const played = [];
       let ahead = false;
       for (const t of mine.filter(t => t.stage === 'ko'))
         for (const r of await this.rounds(t.id, swissOver ? 20e3 : 10 * MINUTE)) {
-          let state = C.roundState(r), games = [];
+          let state = C.roundState(r), list = [];
           if (state !== 'next' || (swissOver && !ahead)) {
             const p = await this.part(r.id, state === 'live' ? 0 : 10e3);
-            games = p.games;
+            list = p.games;
             if (p.state !== 'next') state = p.state;
           }
           if (state === 'next') ahead = true;
-          list.push({ label: r.name, state, at: r.startsAt || null, url: r.url, games });
+          played.push({ label: r.name, state, at: r.startsAt || null, url: r.url, games: list });
         }
-      ko = st.ko = list;
+      ko = st.ko = played;
       return raw();
     }
 

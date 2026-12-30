@@ -41,10 +41,18 @@
     return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`;
   };
 
-  function put(el, html) { if (el._html !== html) { el._html = html; el.innerHTML = html; } }
+  // A redraw must not drop keyboard focus, so the same control gets it back
+  function keepFocus(el, draw) {
+    const controls = () => [...el.querySelectorAll('a, button')];
+    const i = controls().indexOf(document.activeElement);
+    draw();
+    if (i >= 0 && !el.contains(document.activeElement) && controls()[i]) controls()[i].focus({ preventScroll: true });
+  }
+
+  function put(el, html) { if (el._html !== html) keepFocus(el, () => { el._html = html; el.innerHTML = html; }); }
 
   // Updates only the items that changed, so a refresh never disturbs scrolling, focus or the other boards
-  function putList(el, items) {
+  const putList = (el, items) => keepFocus(el, () => {
     const old = new Map([...el.children].map(n => [n.dataset.k, n]));
     let prev = null;
     for (const [k, html] of items) {
@@ -63,7 +71,7 @@
       prev = n;
     }
     old.forEach(n => n.remove());
-  }
+  });
 
   /* ---------- data in ---------- */
 
@@ -91,7 +99,7 @@
     const key = S.pick || (m.phase === 'sf' ? 'sf' : m.phase === 'f' || m.phase === 'done' ? 'f' : (followed() || {}).key);
     if (key === 'sf' || key === 'f') return { key, label: key === 'sf' ? 'Semifinals' : 'Final', ko: true, games: koGames(key) };
     const r = m.rounds.find(x => x.key === key);
-    return r ? { ...r, games: full[`${S.sec}-${key}`] || m.games[key] || [] } : null;
+    return r ? { ...r, games: m.games[key] || full[`${S.sec}-${key}`] || [] } : null;
   }
 
   /* ---------- clocks ---------- */
@@ -234,7 +242,7 @@
     const side = s => {
       const c = clock(g, s, state);
       const lost = g.res !== '*' && Core.SCORE[g.res][s === 'w' ? 0 : 1] === 0;
-      return `<div class="side"><span class="nm${lost ? ' lost' : ''}">${esc(fullName(g[s]))}<small>${about(g[s], before)}</small></span><span class="sc ${c.cls}"${c.data || ''}>${c.text}</span></div>`;
+      return `<div class="side"><span class="nm${lost ? ' lost' : ''}${fullName(g[s]).length > 19 ? ' long' : ''}">${esc(fullName(g[s]))}<small>${about(g[s], before)}</small></span><span class="sc ${c.cls}"${c.data || ''}>${c.text}</span></div>`;
     };
     const u = link(g.url), el = u ? 'a' : 'div';
     return `<${el} class="card"${u ? ` href="${u}"` : ''}>${Board.svg(g.fen, g.last, esc(`${shortName(g.w)} against ${shortName(g.b)}`))}<div>${side('b')}${side('w')}${tag ? `<div class="bn"><span>${esc(tag)}</span>${g.res === '*' && state === 'live' ? '<b>Live</b>' : ''}</div>` : ''}</div></${el}>`;
@@ -261,7 +269,7 @@
     const left = r.games.filter(g => g.res === '*').length;
     let sub = '';
     if (r.ko) sub = games.length ? '' : `Starts at ${local(at)}`;
-    else if (r.state === 'live') sub = `${left} of ${r.games.length} ${full[`${S.sec}-${r.key}`] ? '' : 'top '}boards still playing`;
+    else if (r.state === 'live') sub = `${left} of ${r.games.length} boards still playing`;
     else if (r.state === 'next') sub = `Starts at ${local(at)}${sameZone() ? '' : ` (${there(at)} in Istanbul)`}`;
     else sub = `Played at ${local(at)}`;
     put($('msub'), esc(sub));
@@ -278,10 +286,9 @@
         : r.ko ? 'The players are known once the Swiss rounds end.' : r.state === 'next' ? 'Pairings appear here a few minutes before the round.' : 'No games loaded for this round yet.';
       putList($('rows'), [['none', `<p class="none">${esc(text)}</p>`]]);
     }
-    const all = Math.floor((m.table.length || 0) / 2);
-    const more = !r.ko && !q && !S.allBoards && (rest.length > listed.length || all > r.games.length) && r.games.length > 0;
+    const more = rest.length > listed.length;
     $('more-boards').hidden = !more;
-    if (more) put($('more-boards'), `Show all ${Math.max(all, r.games.length)} boards`);
+    if (more) put($('more-boards'), `Show all ${games.length} boards`);
   }
 
   /* ---------- bracket ---------- */
@@ -298,8 +305,8 @@
     const match = (x, title, at) => `<div class="match"><h3>${title}<span class="${x.live ? 'live' : ''}">${x.live ? 'Live' : x.winner ? 'Finished' : esc(local(at))}</span></h3>${line(x, 'a')}${line(x, 'b')}</div>`;
     const at = { sf: Date.parse(sec().semis), f: Date.parse(sec().final) };
     put($('tree'), b.sf.length ? `<div class="semis">${b.sf.map((x, i) => match(x, `Semifinal ${i + 1}`, at.sf)).join('')}</div><div class="join"></div>${match(b.final, 'Final', at.f)}` : '<p class="none">The bracket appears once there are standings.</p>');
-    const done = m.rounds.filter(r => r.state === 'done').length;
-    put($('bsub'), b.projected && b.sf.length ? `If the Swiss had ended after round ${done}. First plays fourth, second plays third.` : 'First plays fourth, second plays third.');
+    const done = m.rounds.filter(r => r.state === 'done').length, live = m.rounds.find(r => r.state === 'live');
+    put($('bsub'), b.projected && b.sf.length ? `If the Swiss ${live ? `ended now, with round ${live.key} still being played` : `had ended after round ${done}`}. First plays fourth, second plays third.` : 'First plays fourth, second plays third.');
     // Once the Swiss is over the bracket is the main story, so it moves above the round-by-round list
     const main = $('main'), first = ['cut', 'sf', 'f', 'done'].includes(m.phase) ? $('bracket') : $('matchups');
     if (main.firstElementChild !== first) main.insertBefore(first, main.firstElementChild);
@@ -377,17 +384,15 @@
 
   /* ---------- loading more on demand ---------- */
 
+  // Boards of a round that is not being followed right now
   async function loadBoards() {
     const m = M(), r = m && shown();
-    if (!r || r.ko || !S.feed) return;
+    if (!r || r.ko || !S.feed || m.games[r.key]) return;
     const key = `${S.sec}-${r.key}`;
-    const wantAll = S.allBoards || S.q.trim();
-    const had = m.games[r.key];
-    if (!wantAll && had && had.length) return;
     try {
       const games = await S.feed.round(S.sec, r);
       if (games.length) { full[key] = games; render(); }
-    } catch { /* the next pass tries again */ }
+    } catch { S.trouble = true; drawSource(); }
   }
 
   /* ---------- controls ---------- */
@@ -405,14 +410,12 @@
     S.pick = f && f.key === b.dataset.r && ['swiss', 'before', 'cut'].includes(M().phase) ? null : b.dataset.r;
     render(); loadBoards();
   });
-  $('more-boards').addEventListener('click', () => { S.allBoards = true; render(); loadBoards(); });
+  $('more-boards').addEventListener('click', () => { S.allBoards = true; render(); });
   $('more-rows').addEventListener('click', () => { S.allRows = true; render(); });
   $('table').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) { S.player = S.player === b.dataset.p ? null : b.dataset.p; drawTable(); } });
-  let typing;
   $('find').value = S.q;
   $('find').addEventListener('input', e => {
     S.q = e.target.value; keep.set('find', S.q); render();
-    clearTimeout(typing); typing = setTimeout(loadBoards, 350);
   });
 
   /* ---------- staying fresh ---------- */
@@ -432,11 +435,12 @@
     while (mine === run) {
       await visible();
       try {
+        // Someone looking at the lower boards gets them as fast as the top ones
+        S.feed.restAge = S.allBoards || S.q.trim() ? 5e3 : 25e3;
         const raw = await S.feed.refresh(section, early => { if (mine === run) take(section, early); });
         if (mine !== run) return;
         fails = 0; S.trouble = false;
         take(section, raw);
-        if (S.allBoards || S.q.trim()) await loadBoards();
       } catch { S.trouble = true; fails++; drawSource(); if (M()) drawTop(); }
       const m = model[section];
       const busy = m && (m.rounds.some(r => r.state === 'live') || (m.ko || []).some(r => r.state === 'live'));
