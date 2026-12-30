@@ -210,9 +210,9 @@ const Feeds = (() => {
     }
   }
 
-  // Documents: live/<section> holds a raw record. fast/<any id> hold the last few fast records of the boards being played
-  // (see core.js), of which the newest counts, so one failed write does no harm. rounds/<section>-<n> has all boards of a
-  // finished round and moves/<section>-<n> its moves.
+  // Documents: live/<section> holds a raw record. now/<any id> hold the last few fast records of the boards being played
+  // (see core.js), both sections in one document { sec: "all", at, open, women }. The newest counts, so one failed write
+  // does no harm. rounds/<section>-<n> has all boards of a finished round and moves/<section>-<n> its moves.
   // Written from the files that scripts/pull.js and scripts/follow.js make.
   class RelayFeed {
     constructor(db, saved) { this.kind = 'relay'; this.db = db; this.saved = saved || new SavedFeed(); this.stops = []; }
@@ -221,11 +221,11 @@ const Feeds = (() => {
       this.stops.forEach(f => f());
       let heard = 0, newest = null;
       const take = found => {
-        const now = found.docs[0] && found.docs[0].data();
+        const both = found.docs[0] && found.docs[0].data(), now = both && both[sec];
         heard = Date.now();
         if (now && (!newest || now.at > newest.at)) { newest = now; onNow(now); }
       };
-      const records = this.db.collection('fast').where('sec', '==', sec).orderBy('at', 'desc').limit(1);
+      const records = this.db.collection('now').where('sec', '==', 'all').orderBy('at', 'desc').limit(1);
       this.stops = [
         this.db.doc(`live/${sec}`).onSnapshot(s => { if (s.exists) onRaw(s.data()); }, () => {}),
         records.onSnapshot(take, () => {}),
