@@ -169,7 +169,17 @@ const Feeds = (() => {
     watch(sec, onRaw, onNow) {
       this.stops.forEach(f => f());
       const follow = (path, got) => this.db.doc(path).onSnapshot(s => { if (s.exists) got(s.data()); }, () => {});
-      this.stops = [follow(`live/${sec}`, onRaw), follow(`now/${sec}`, onNow)];
+      let heard = 0, newest = null;
+      const take = now => { heard = Date.now(); if (!newest || now.at > newest.at) { newest = now; onNow(now); } };
+      this.stops = [follow(`live/${sec}`, onRaw), follow(`now/${sec}`, take)];
+      // Without a realtime connection the database reports changes only every half minute. During play, ask.
+      const timer = setInterval(() => {
+        const live = newest && newest.parts.some(p => p.state === 'live');
+        if (!live || document.hidden || Date.now() - heard < 11e3) return;
+        heard = Date.now();
+        this.db.doc(`now/${sec}`).get().then(s => { if (s.exists) take(s.data()); }).catch(() => {});
+      }, 3e3);
+      this.stops.push(() => clearInterval(timer));
     }
 
     // The moves of every game of a finished round: { id: { m, c } }

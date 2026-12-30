@@ -1,5 +1,5 @@
 /* The game window: one board with its clocks and every move, live or replayed.
-   look(id)        -> { game, title, state, line } for a game the page knows, or null
+   look(id)        -> { game, title, state, line, absent } for a game the page knows, or null
    watch(id, done) -> starts keeping that game's moves fresh and returns a function that stops it */
 const GameView = ({ look, watch, strip, esc, link }) => {
   const $ = id => document.getElementById(id);
@@ -17,14 +17,14 @@ const GameView = ({ look, watch, strip, esc, link }) => {
   function draw() {
     const now = id && look(id);
     if (!now) return;
-    const { game, title, state, line } = now;
+    const { game, title, state, line, absent } = now;
     const list = line ? line.list : null, end = list ? list.length - 1 : 0;
     const at = ply == null ? end : Math.min(ply, end), newest = at === end;
     const live = game.res === '*' && state === 'live';
 
     $('g-title').textContent = title;
     $('g-state').innerHTML = live ? `<i class="dot${newest ? '' : ' off'}"></i>${newest ? 'Live' : 'Live game, looking back'}`
-      : game.res === '*' ? 'Not started yet' : newest ? 'Final position' : 'Replay';
+      : game.res === '*' ? (end || game.last ? 'No result yet' : 'Not started yet') : newest ? 'Final position' : 'Replay';
 
     // The clocks as they stood at this move. Only the newest position of a running game has a clock that ticks.
     const clock = side => {
@@ -44,7 +44,7 @@ const GameView = ({ look, watch, strip, esc, link }) => {
 
     $('g-first').disabled = $('g-prev').disabled = !at;
     $('g-next').disabled = $('g-last').disabled = newest;
-    $('g-count').textContent = list ? (end ? `${Math.ceil(at / 2)} of ${Math.ceil(end / 2)}` : 'No moves yet') : 'Loading moves';
+    $('g-count').textContent = list ? (end ? `${Math.ceil(at / 2)} of ${Math.ceil(end / 2)}` : 'No moves yet') : absent ? 'Moves not available' : 'Loading moves';
 
     const rows = [];
     for (let i = 1; i <= end; i += 2)

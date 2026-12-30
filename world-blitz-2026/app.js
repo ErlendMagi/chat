@@ -430,9 +430,11 @@
     return null;
   }
 
+  const absent = new Set();   // games whose moves could not be had
+
   const view = GameView({
     esc, link,
-    look(id) { const f = findGame(id); return f && { ...f, line: lines[id] || null }; },
+    look(id) { const f = findGame(id); return f && { ...f, line: lines[id] || null, absent: absent.has(id) }; },
     // One player's strip above or below the board
     strip(g, side, c) {
       const p = g[side], done = g.res !== '*' && !c;
@@ -442,7 +444,8 @@
     },
     watch(id, changed) {
       const f = findGame(id);
-      if (!f || !S.feed) return () => {};
+      if (!f) return () => {};
+      if (!S.feed) { absent.add(id); changed(); return () => {}; }
       if (S.feed.kind === 'live') return S.feed.watchGame(f.game, g => {
         const old = lines[id], n = g.m ? g.m.split(' ').length : 0;
         // The first look takes the time of the last move from the round, later ones see the move arrive
@@ -454,8 +457,7 @@
       const key = f.key || f.ko;
       if (!lines[id]) S.feed.moves(S.sec, key).then(all => {
         for (const [k, g] of Object.entries(all)) if (!lines[k]) learn(k, g.m, g.c, '', null, 0);
-        changed();
-      }).catch(() => {});
+      }).catch(() => {}).then(() => { if (!lines[id]) absent.add(id); changed(); });
       return () => {};
     },
   });
