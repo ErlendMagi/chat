@@ -403,7 +403,7 @@
 
   function drawSource() {
     const live = S.feed && S.feed.kind === 'live';
-    put($('source'), `Games, results and standings: <a href="https://lichess.org/broadcast">Lichess broadcast</a>. ${live ? (S.trouble ? 'Lichess is not answering right now, so this is the last saved state.' : 'Read directly from Lichess every few seconds.') : 'This copy is updated from Lichess while the event runs.'}`);
+    put($('source'), `Games, results and standings: <a href="https://lichess.org/broadcast">Lichess broadcast</a>. ${live ? (S.trouble ? 'Lichess is not answering right now, so this is the last saved state.' : 'Read directly from Lichess every few seconds.') : S.feed && S.feed.kind === 'saved' ? 'This is a saved copy. Sign in to Claude to see it live.' : 'This copy is updated from Lichess while the event runs.'}`);
   }
 
   function render() {
@@ -446,7 +446,7 @@
     watch(id, changed) {
       const f = findGame(id);
       if (!f) return () => {};
-      if (!S.feed) { absent.add(id); changed(); return () => {}; }
+      if (!S.feed) return () => {};
       if (S.feed.kind === 'live') return S.feed.watchGame(f.game, g => {
         const old = lines[id], n = g.m ? g.m.split(' ').length : 0;
         // The first look takes the time of the last move from the round, later ones see the move arrive
@@ -466,7 +466,7 @@
   // A game from a player's list of results: its round may have to be loaded first
   async function openFrom(player, round) {
     const r = M().rounds.find(x => x.key === round), key = `${S.sec}-${round}`;
-    if (!M().games[round] && !full[key] && S.feed) try { full[key] = await S.feed.round(S.sec, r); } catch { return; }
+    if (!M().games[round] && !full[key] && S.feed) try { full[key] = await S.feed.round(S.sec, r, M().book.players); } catch { return; }
     const g = [...(M().games[round] || []), ...(full[key] || [])].find(x => [x.w, x.b].some(p => Core.keyOf(p) === player));
     if (g) view.open(g.id);
   }
@@ -485,7 +485,7 @@
     if (!r || r.ko || !S.feed || m.games[r.key]) return;
     const key = `${S.sec}-${r.key}`;
     if (!full[key]) { S.loading = true; drawMatchups(); }
-    try { full[key] = await S.feed.round(S.sec, r); } catch { S.trouble = true; }
+    try { full[key] = await S.feed.round(S.sec, r, m.book.players); } catch { S.trouble = true; }
     S.loading = false;
     render();
   }
@@ -524,7 +524,7 @@
   async function follow() {
     const mine = ++run, section = S.sec;
     if (!S.feed) return;
-    if (S.feed.kind === 'relay') {
+    if (S.feed.kind !== 'live') {
       S.feed.watch(section, raw => { slow[section] = raw; combine(section); }, now => { fast[section] = now; combine(section); });
       return;
     }
@@ -559,7 +559,7 @@
     render();
     if (window.claude && window.claude.use) {
       const db = await window.claude.use('db').catch(() => null);
-      if (db) S.feed = new Feeds.RelayFeed(db);
+      S.feed = db ? new Feeds.RelayFeed(db) : new Feeds.SavedFeed();
     } else S.feed = new Feeds.LichessFeed(null, snap);
     render(); follow(); loadBoards();
   }

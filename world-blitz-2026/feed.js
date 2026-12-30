@@ -160,24 +160,63 @@ const Feeds = (() => {
     }
   }
 
-  // Documents: live/<section> holds a raw record, now/<section> the fast record of the boards being played (see core.js),
-  // rounds/<section>-<n> all boards of a finished round and moves/<section>-<n> its moves.
+  // Finished games saved beside the page in data/archive-<section>.json, for visitors without access to the database:
+  // { "7": { urls, games: [[part, id, white, black, result, clocks, moves], ...] }, ..., "sf": ..., "f": ... }
+  class SavedFeed {
+    constructor(getJson) {
+      this.kind = 'saved';
+      this.files = {};
+      this.getJson = getJson || (async path => { const r = await fetch(path); if (!r.ok) throw new Error(`${r.status} for ${path}`); return r.json(); });
+    }
+
+    async stage(sec, key) {
+      this.files[sec] = this.files[sec] || this.getJson(`data/archive-${sec}.json`).catch(() => { this.files[sec] = null; return {}; });
+      return (await this.files[sec])[key] || { urls: [], games: [] };
+    }
+
+    watch() {}
+
+    async round(sec, r, players) {
+      const { urls, games } = await this.stage(sec, r.key), who = k => ({ id: 0, name: k, title: '', fed: '', rating: 0, ...players[k], clock: null });
+      return games.map(([part, id, w, b, res, c, m]) => {
+        const { list } = V.line(m), n = list.length - 1;
+        return { id, w: who(w), b: who(b), res, fen: V.fen(list[n], n), last: V.uci(list[n]), think: null, url: `${urls[part]}/${id}` };
+      });
+    }
+
+    async moves(sec, key) {
+      const out = {};
+      for (const [, id, , , , c, m] of (await this.stage(sec, key)).games) out[id] = { m, c };
+      return out;
+    }
+  }
+
+  // Documents: live/<section> holds a raw record. fast/<any id> hold the last few fast records of the boards being played
+  // (see core.js), of which the newest counts, so one failed write does no harm. rounds/<section>-<n> has all boards of a
+  // finished round and moves/<section>-<n> its moves.
   // Written from the files that scripts/pull.js and scripts/follow.js make.
   class RelayFeed {
-    constructor(db) { this.kind = 'relay'; this.db = db; this.stops = []; }
+    constructor(db, saved) { this.kind = 'relay'; this.db = db; this.saved = saved || new SavedFeed(); this.stops = []; }
 
     watch(sec, onRaw, onNow) {
       this.stops.forEach(f => f());
-      const follow = (path, got) => this.db.doc(path).onSnapshot(s => { if (s.exists) got(s.data()); }, () => {});
       let heard = 0, newest = null;
-      const take = now => { heard = Date.now(); if (!newest || now.at > newest.at) { newest = now; onNow(now); } };
-      this.stops = [follow(`live/${sec}`, onRaw), follow(`now/${sec}`, take)];
+      const take = found => {
+        const now = found.docs[0] && found.docs[0].data();
+        heard = Date.now();
+        if (now && (!newest || now.at > newest.at)) { newest = now; onNow(now); }
+      };
+      const records = this.db.collection('fast').where('sec', '==', sec).orderBy('at', 'desc').limit(1);
+      this.stops = [
+        this.db.doc(`live/${sec}`).onSnapshot(s => { if (s.exists) onRaw(s.data()); }, () => {}),
+        records.onSnapshot(take, () => {}),
+      ];
       // Without a realtime connection the database reports changes only every half minute. During play, ask.
       const timer = setInterval(() => {
         const live = newest && newest.parts.some(p => p.state === 'live');
         if (!live || document.hidden || Date.now() - heard < 11e3) return;
         heard = Date.now();
-        this.db.doc(`now/${sec}`).get().then(s => { if (s.exists) take(s.data()); }).catch(() => {});
+        records.get().then(take).catch(() => {});
       }, 3e3);
       this.stops.push(() => clearInterval(timer));
     }
@@ -185,17 +224,18 @@ const Feeds = (() => {
     // The moves of every game of a finished round: { id: { m, c } }
     async moves(sec, key) {
       const s = await this.db.doc(`moves/${sec}-${key}`).get(), out = {};
-      if (s.exists) for (const [id, c, m] of s.data().games) out[id] = { m, c };
+      if (!s.exists) return this.saved.moves(sec, key);
+      for (const [id, c, m] of s.data().games) out[id] = { m, c };
       return out;
     }
 
-    async round(sec, r) {
+    async round(sec, r, players) {
       const s = await this.db.doc(`rounds/${sec}-${r.key}`).get();
-      return s.exists ? s.data().games : [];
+      return s.exists ? s.data().games : this.saved.round(sec, r, players);
     }
   }
 
-  return { LichessFeed, RelayFeed };
+  return { LichessFeed, RelayFeed, SavedFeed };
 })();
 
 if (typeof module !== 'undefined') module.exports = Feeds;

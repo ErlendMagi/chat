@@ -200,7 +200,7 @@ const Core = (() => {
   }
 
   /* ---------- the fast record ----------
-     { at, key: "17" or "ko", parts: [{ label, state, at, url }], games: [[part, id, white, black, result, seconds since the
+     { sec, at, key: "17" or "ko", parts: [{ label, state, at, url }], games: [[part, id, white, black, result, seconds since the
      last move, clocks, moves], ...] }. It holds the boards being played and is written every few seconds. The full record is
      bigger and comes less often, so the fast one is laid over it. look(id) gives { fen, last, white, black } of a game. */
   function overlay(raw, now, look) {

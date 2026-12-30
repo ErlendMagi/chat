@@ -90,7 +90,7 @@ async function follow(sec) {
     if (!list.length || list.some(w => Date.now() - w.live.since < 6e3)) continue;
     const at = Date.now();
     const record = {
-      at, key: want.key,
+      sec, at, key: want.key,
       parts: list.map(w => ({ label: w.label, state: w.live.state(w.listed), at: w.at, url: w.url })),
       games: list.flatMap((w, i) => [...w.live.games.values()].map(g => [i, g.id, g.white, g.black, g.res, g.movedAt && g.res === '*' ? Math.round((at - g.movedAt) / 1000) : -1, g.c, g.m])),
     };
