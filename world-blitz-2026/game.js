@@ -71,8 +71,8 @@ const GameView = ({ look, watch, strip, esc, link }) => {
   function open(next) {
     if (stop) stop();
     id = next; ply = null; flip = false; $('g-moves')._html = null;
-    draw();
     if (!box.open) { box.showModal(); document.documentElement.classList.add('still'); }
+    draw();   // after opening, because a hidden list cannot scroll to its newest move
     stop = watch(id, draw);
   }
 

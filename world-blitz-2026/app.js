@@ -236,10 +236,10 @@
       const x = m.bracket.final, g = Core.gameToShow(x);
       html = bigBoard(g, g.state, `Final, ${g.label.toLowerCase()}`) + scoreboard(x);
     } else {
-      // The leaders' game, or the next most important one that is still going
+      // The leaders' game, or the next one near the top that is still going
       const r = followed(), before = r ? Core.pointsBefore(m.book, r.key) : {};
       const games = r ? Core.byStake(m.games[r.key] || [], before) : [];
-      const g = (r && r.state === 'live' && games.find(x => x.res === '*')) || games[0];
+      const g = (r && r.state === 'live' && games.slice(0, 8).find(x => x.res === '*')) || games[0];
       html = (g ? bigBoard(g, r.state, `Round ${r.key}`, before) : '') + race();
     }
     $('stage').classList.toggle('two', two);
