@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>World Blitz live board</title>
+<meta name="claude:search" content="Live board for the 2026 World Blitz Chess Championship in Istanbul, Open and Women. Shows the games of each round with positions and clocks, opens any of them as a live board with every move, the race for the top four, the knockout bracket, full standings with every player's results, and how the format works. A tournament tracker or scoreboard with a cobalt and turquoise tile look.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="top" id="top">
+  <div class="wrap">
+    <div class="mast">
+      <p><strong>World Blitz Championship 2026</strong> <span>Istanbul, 29 to 30 December</span></p>
+      <div class="seg" role="group" aria-label="Section">
+        <button type="button" id="sec-open" aria-pressed="true">Open</button>
+        <button type="button" id="sec-women" aria-pressed="false">Women</button>
+      </div>
+    </div>
+    <h1 id="headline" aria-live="polite">World Blitz Championship 2026</h1>
+    <p id="status" class="status"></p>
+    <div id="stage" class="stage"></div>
+  </div>
+</header>
+
+<nav class="jump" aria-label="Sections">
+  <div class="wrap">
+    <a href="#matchups">Matchups</a><a href="#bracket">Bracket</a><a href="#standings">Standings</a><a href="#format">Format</a>
+    <label class="find"><span>Find a player</span><input id="find" type="search" autocomplete="off" placeholder="Find a player"></label>
+  </div>
+</nav>
+
+<main id="main">
+  <section id="matchups">
+    <div class="wrap">
+      <div class="head"><h2 id="mh">Matchups</h2><p id="msub"></p></div>
+      <div id="rounds" class="rounds" role="group" aria-label="Round"></div>
+      <div id="cards" class="cards"></div>
+      <div id="rows" class="rows"></div>
+      <button type="button" id="more-boards" class="more" hidden></button>
+    </div>
+  </section>
+
+  <section id="bracket" class="tint">
+    <div class="wrap">
+      <div class="head"><h2>Knockout bracket</h2><p id="bsub"></p></div>
+      <div id="tree" class="tree"></div>
+    </div>
+  </section>
+
+  <section id="standings">
+    <div class="wrap">
+      <div class="head"><h2>Standings</h2><p id="ssub"></p></div>
+      <table>
+        <thead><tr><th class="n" scope="col">#</th><th scope="col">Player</th><th class="n" scope="col">Points</th><th class="n" scope="col"><abbr title="Buchholz Cut 1">BH-1</abbr></th><th class="n" scope="col"><abbr title="Buchholz">BH</abbr></th><th class="n wide" scope="col">Performance</th><th class="n wide" scope="col">Won, drawn, lost</th></tr></thead>
+        <tbody id="table"></tbody>
+      </table>
+      <p id="none" class="none" hidden></p>
+      <button type="button" id="more-rows" class="more" hidden></button>
+      <p class="note">BH-1 (Buchholz Cut 1) and BH (Buchholz) are the first two tie-breaks: how strong a player’s opponents have been.</p>
+    </div>
+  </section>
+
+  <section id="format" class="deep">
+    <div class="wrap">
+      <div class="head"><h2>How the title is decided</h2></div>
+      <ol id="path" class="path"></ol>
+      <div class="rules" id="rules"></div>
+      <h3>Timetable</h3>
+      <p id="tzone" class="note"></p>
+      <div id="times" class="times"></div>
+      <h3 id="fund">Prizes</h3>
+      <ol id="prizes" class="prizes"></ol>
+    </div>
+  </section>
+</main>
+
+<dialog id="game" class="game" aria-labelledby="g-title">
+  <div class="g-head">
+    <div><h2 id="g-title"></h2><p id="g-state"></p></div>
+    <button type="button" id="g-flip" aria-label="Turn the board"></button>
+    <button type="button" id="g-close" aria-label="Close"></button>
+  </div>
+  <div class="g-body">
+    <div class="g-main fb">
+      <div id="g-top"></div>
+      <div id="g-board"></div>
+      <div id="g-bottom"></div>
+      <input type="range" id="g-time" min="0" max="1" step="1" value="0" aria-label="Time into the game">
+      <div class="g-steps">
+        <button type="button" id="g-prev" aria-label="Previous move"></button>
+        <button type="button" id="g-play" aria-label="Play the game in real time"></button>
+        <button type="button" id="g-speed" aria-label="Speed: real time">1×</button>
+        <button type="button" id="g-next" aria-label="Next move"></button>
+        <button type="button" id="g-last" aria-label="Final position"></button>
+      </div>
+    </div>
+    <div class="g-side">
+      <ol id="g-moves"></ol>
+      <a id="g-link">Computer analysis on Lichess</a>
+    </div>
+  </div>
+</dialog>
+
+<footer>
+  <div class="wrap">
+    <p id="source"></p>
+    <p>Rules: <a id="regs" href="https://handbook.fide.com/files/handbook/wrbc_regulations_2026_open.pdf">FIDE regulations 2026</a>. This page is not run by FIDE or Lichess.</p>
+  </div>
+</footer>
+
+<script src="event.js"></script>
+<script src="core.js"></script>
+<script src="moves.js"></script>
+<script src="feed.js"></script>
+<script src="board.js"></script>
+<script src="data/snapshot.js"></script>
+<script src="game.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
