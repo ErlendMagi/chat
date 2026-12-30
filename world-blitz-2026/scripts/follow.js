@@ -46,7 +46,8 @@ class Part {
   }
 
   over() { return this.games.size > 0 && [...this.games.values()].every(g => g.res !== '*'); }
-  state(listed) { return this.over() ? 'done' : listed === 'live' || [...this.games.values()].some(g => g.plies) ? 'live' : listed; }
+  // In the knockout one round can hold a whole stage: between two games all of them are over, and still more will come
+  state(listed, ko) { return this.over() && !ko ? 'done' : listed !== 'done' && [...this.games.values()].some(g => g.plies) ? 'live' : listed; }
   stop() { this.on = false; if (this.abort) this.abort.abort(); }
 }
 
@@ -91,11 +92,11 @@ async function follow(sec) {
     const at = Date.now();
     const record = {
       sec, at, key: want.key,
-      parts: list.map(w => ({ label: w.label, state: w.live.state(w.listed), at: w.at, url: w.url })),
+      parts: list.map(w => ({ label: w.label, state: w.live.state(w.listed, want.key === 'ko'), at: w.at, url: w.url })),
       games: list.flatMap((w, i) => [...w.live.games.values()].map(g => [i, g.id, g.white, g.black, g.res, g.movedAt && g.res === '*' ? Math.round((at - g.movedAt) / 1000) : -1, g.c, g.m])),
     };
     const same = JSON.stringify([record.parts, record.games.map(g => [g[1], g[4], g[7]])]);
-    const busy = record.parts.some(p => p.state === 'live');
+    const busy = record.games.some(g => g[4] === '*' && g[7]);
     if (same === wrote && !(busy && at - wroteAt > 5e3)) continue;
     const file = path.join(DIR, `now-${sec}.json`);
     fs.writeFileSync(`${file}.part`, JSON.stringify(record));

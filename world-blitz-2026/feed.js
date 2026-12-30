@@ -129,7 +129,8 @@ const Feeds = (() => {
         for (const r of await this.rounds(t.id, swissOver ? 20e3 : 10 * MINUTE)) {
           let state = C.roundState(r), list = [];
           if (state !== 'next' || (swissOver && !ahead)) {
-            const p = await this.part(r.id, state === 'live' ? 0 : 10e3);
+            // Between two games every game listed so far has ended, but more will follow
+            const p = await this.part(r.id, state === 'live' ? 0 : 10e3, state === 'done' ? Infinity : 0);
             list = p.games;
             if (p.state !== 'next') state = p.state;
           }

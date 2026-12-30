@@ -112,8 +112,10 @@
   const followed = () => Core.currentRound(M().rounds, paired);
 
   // Knockout games appear in the round picker as two extra steps
-  const koGames = stage => (M().ko || []).filter(r => Core.stageOf(r.label) === stage)
-    .flatMap(r => (r.games || []).map(g => ({ ...g, label: Core.gameLabel(r.label), state: r.state })));
+  const koGames = stage => {
+    const b = M().bracket;
+    return (stage === 'sf' ? b.sf : [b.final]).flatMap(x => x.games.map((g, nth) => ({ ...g, nth }))).sort((x, y) => x.nth - y.nth);
+  };
 
   // What the matchups show when nobody has picked a round
   const autoKey = () => ({ sf: 'sf', f: 'f', done: 'f' })[M().phase] || (followed() || {}).key;
@@ -420,9 +422,10 @@
   function findGame(id) {
     const m = M();
     if (!m) return null;
-    for (const r of m.ko || []) {
-      const g = (r.games || []).find(x => x.id === id);
-      if (g) return { game: g, state: r.state, title: `${Core.stageOf(r.label) === 'sf' ? 'Semifinal' : 'Final'}, ${Core.gameLabel(r.label).toLowerCase()}`, ko: Core.stageOf(r.label) };
+    const { sf, final } = m.bracket;
+    for (const [i, x] of [...sf, final].entries()) {
+      const g = x.games.find(y => y.id === id), last = x === final;
+      if (g) return { game: g, state: g.state, title: `${last ? 'Final' : `Semifinal ${i + 1}`}, ${g.label.toLowerCase()}`, ko: last ? 'f' : 'sf', decider: g.sudden };
     }
     for (const r of m.rounds) {
       const g = [...(m.games[r.key] || []), ...(full[`${S.sec}-${r.key}`] || [])].find(x => x.id === id);
@@ -435,7 +438,7 @@
 
   const view = GameView({
     esc, link, mmss,
-    look(id) { const f = findGame(id); return f && { ...f, line: lines[id] || null, absent: absent.has(id), decider: !!f.ko && /deciding/.test(f.title) }; },
+    look(id) { const f = findGame(id); return f && { ...f, line: lines[id] || null, absent: absent.has(id) }; },
     // One player's strip above or below the board
     strip(g, side, c) {
       const p = g[side], done = g.res !== '*' && !c;

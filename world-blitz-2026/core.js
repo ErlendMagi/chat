@@ -258,8 +258,10 @@ const Core = (() => {
 
   const stageOf = name => (/semi/i.test(name) ? 'sf' : /final/i.test(name) ? 'f' : null);
   const isSudden = name => /sudden|armageddon|tie-?break/i.test(name);
-  // "Semifinals | Game 2" -> "Game 2"
-  const gameLabel = name => (isSudden(name) ? 'Deciding game' : (name || '').split('|').pop().trim());
+  // Lichess may give every game a round ("Semifinals | Game 2") or put a whole stage into one ("Semifinals").
+  // So a game is named by its place in the match: four games, and a fifth can only be the deciding one.
+  const gameLabel = (name, nth) => (isSudden(name) || nth > 3 ? 'Deciding game' : `Game ${nth + 1}`);
+  const gameState = (g, round) => (SCORE[g.res] ? 'done' : round !== 'next' && g.last ? 'live' : 'next');
 
   // koRounds: [{ label, state, games }] in playing order. table: final Swiss order.
   function bracket(table, koRounds, swissDone) {
@@ -276,7 +278,8 @@ const Core = (() => {
             const [a, b] = seedOf(g.w) <= seedOf(g.b) ? [g.w, g.b] : [g.b, g.w];
             found.push(m = { a, b, list: [] });
           }
-          m.list.push({ ...g, state: r.state, sudden: isSudden(r.label), label: gameLabel(r.label) });
+          const label = gameLabel(r.label, m.list.length);
+          m.list.push({ ...g, state: gameState(g, r.state), sudden: label === 'Deciding game', label });
         }
       }
       return found.map(m => ({ ...playMatch(m.a, m.b, m.list), seedA: seedOf(m.a) + 1, seedB: seedOf(m.b) + 1 }))
@@ -352,7 +355,7 @@ const Core = (() => {
 
   return {
     START, SCORE, points, fullName, shortName, listNames, timetable, classify, roundState, mergeRounds, readGames,
-    keyOf, record, overlay, standings, pointsBefore, byStake, playerGames, samePlayer, playMatch, gameToShow, stageOf, gameLabel, bracket, phase, currentRound, headline,
+    keyOf, record, overlay, standings, pointsBefore, byStake, playerGames, samePlayer, playMatch, gameToShow, stageOf, bracket, phase, currentRound, headline,
   };
 })();
 

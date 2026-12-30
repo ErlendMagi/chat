@@ -54,7 +54,7 @@ test('timetable follows the regulations', () => {
 
 const P = (name, id) => ({ name, id });
 const A = P('Tal, Mikhail', 1), B = P('Keres, Paul', 2);
-const g = (w, b, res, sudden) => ({ w, b, res, sudden, state: res === '*' ? 'live' : 'done' });
+const g = (w, b, res, sudden) => ({ w, b, res, sudden, last: 'e2e4', state: res === '*' ? 'live' : 'done' });
 
 test('a match is won with 2½ of 4 points', () => {
   const m = Core.playMatch(A, B, [g(A, B, '1-0'), g(B, A, '½-½'), g(A, B, '1-0')]);
@@ -142,6 +142,38 @@ test('the big board keeps the last result until the next game starts', () => {
   assert.equal(show([g(A, B, '1-0'), g(B, A, '*')]), '* live');
   assert.equal(show([ahead]), '* next');
   assert.equal(show([g(A, B, '1-0'), g(B, A, '0-1'), g(A, B, '1-0'), g(B, A, '*')]), '1-0 done');
+});
+
+test('a whole stage in one Lichess round: games are numbered per match, and the fifth decides', async () => {
+  const [w, x, y, z] = ['W', 'X', 'Y', 'Z'].map((name, i) => ({ name, id: i + 1 }));
+  const game = (id, a, b, res, last = 'e2e4') => ({ id, w: a, b, res, last });
+  const games = [game('a1', z, w, '½-½'), game('b1', x, y, '1-0'), game('a2', w, z, '½-½'), game('b2', y, x, '*'), game('a3', z, w, '½-½'), game('a4', w, z, '½-½'), game('a5', w, z, '*', '')];
+  const b = Core.bracket([w, x, y, z], [{ label: 'Semifinals', state: 'live', games }, { label: 'Finals', state: 'next', games: [] }], true);
+  assert.deepEqual(b.sf[0].games.map(g => [g.id, g.label, g.state]), [['a1', 'Game 1', 'done'], ['a2', 'Game 2', 'done'], ['a3', 'Game 3', 'done'], ['a4', 'Game 4', 'done'], ['a5', 'Deciding game', 'next']]);
+  assert.deepEqual(b.sf[1].games.map(g => [g.label, g.state]), [['Game 1', 'done'], ['Game 2', 'live']]);
+  assert.deepEqual([b.sf[0].winner, b.sf[0].live, b.sf[1].live], [null, false, true]);
+  assert.equal(Core.gameToShow(b.sf[0]).id, 'a4');
+  // A drawn decider goes to Black, here Z
+  games[6] = game('a5', w, z, '½-½');
+  const after = Core.bracket([w, x, y, z], [{ label: 'Semifinals', state: 'live', games }], true);
+  assert.equal(after.sf[0].winner, 'b');
+  assert.equal(after.final.a.name, 'Z');
+});
+
+test('a pause between knockout games is not taken for the end', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-30T14:40:00Z') });
+  const answer = fake('sf');
+  let more = false;
+  const feed = new LichessFeed(async url => {
+    const path = url.replace('https://lichess.org', ''), json = structuredClone(answer(path));
+    if (path === '/api/broadcast/KOOPEN01') json.rounds = [{ id: 'KALL', name: 'Semifinals', ongoing: true, url: 'https://lichess.org/broadcast/x/y/KALL' }];
+    if (path.endsWith('/KALL')) return { ok: true, status: 200, json: async () => ({ round: { id: 'KALL', name: 'Semifinals', ongoing: true, url: 'https://lichess.org/broadcast/x/y/KALL' }, games: [...answer('/api/broadcast/-/-/K0').games, ...(more ? answer('/api/broadcast/-/-/K1').games : [])] }) };
+    return { ok: true, status: 200, json: async () => json };
+  });
+  assert.equal((await feed.refresh('open')).ko[0].games.length, 2);
+  more = true;
+  t.mock.timers.tick(7e3);
+  assert.equal((await feed.refresh('open')).ko[0].games.length, 4);
 });
 
 test('knockout phases follow the games', async () => {
