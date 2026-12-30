@@ -334,7 +334,7 @@
     };
     const match = (x, title, at) => {
       const g = x.started && Core.gameToShow(x);
-      return `<div class="match"><h3>${title}<span class="${x.live ? 'live' : ''}">${x.live ? 'Live' : x.winner ? 'Finished' : esc(local(at))}</span></h3>${line(x, 'a')}${line(x, 'b')}${g ? `<button type="button" class="open" data-g="${esc(g.id)}">Open ${g.label.toLowerCase()}</button>` : ''}</div>`;
+      return `<div class="match"><h3>${title}<span class="${x.live ? 'live' : ''}">${x.live ? 'Live' : x.winner ? 'Finished' : x.started ? 'Between games' : esc(local(at))}</span></h3>${line(x, 'a')}${line(x, 'b')}${g ? `<button type="button" class="open" data-g="${esc(g.id)}">Open ${g.label.toLowerCase()}</button>` : ''}</div>`;
     };
     const at = { sf: Date.parse(sec().semis), f: Date.parse(sec().final) };
     put($('tree'), b.sf.length ? `<div class="semis">${b.sf.map((x, i) => match(x, `Semifinal ${i + 1}`, at.sf)).join('')}</div><div class="join"></div>${match(b.final, 'Final', at.f)}` : '<p class="none">The bracket appears once there are standings.</p>');

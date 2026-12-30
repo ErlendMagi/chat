@@ -184,6 +184,15 @@ test('an old game without a result does not hide the one being played', () => {
   assert.equal(Core.gameToShow(b.sf[0]).id, 'a2');
 });
 
+test('games that are no longer needed are not listed', () => {
+  const [w, x, y, z] = ['W', 'X', 'Y', 'Z'].map((name, i) => ({ name, id: i + 1 }));
+  const game = (id, a, b, res, last = 'e2e4') => ({ id, w: a, b, res, last });
+  const games = [game('a1', w, z, '0-1'), game('a2', z, w, '½-½'), game('a3', w, z, '0-1'), game('a4', z, w, '*', ''), game('b1', x, y, '½-½'), game('b2', y, x, '*', '')];
+  const b = Core.bracket([w, x, y, z], [{ label: 'Semifinals', state: 'live', games }], true);
+  assert.deepEqual([b.sf[0].winner, b.sf[0].pa, b.sf[0].pb, b.sf[0].games.map(g => g.id)], ['b', 0.5, 2.5, ['a1', 'a2', 'a3']]);
+  assert.deepEqual(b.sf[1].games.map(g => g.id), ['b1', 'b2']);
+});
+
 test('knockout phases follow the games', async () => {
   const sf = (await build('sf')).m;
   assert.equal(Core.phase(sf), 'sf');

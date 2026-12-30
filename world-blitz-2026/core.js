@@ -284,8 +284,12 @@ const Core = (() => {
       }
       // A game without a result is over all the same once a later one has begun
       for (const m of found) m.list.forEach((g, i) => { if (g.state === 'live' && m.list.slice(i + 1).some(x => x.state !== 'next')) g.state = 'done'; });
-      return found.map(m => ({ ...playMatch(m.a, m.b, m.list), seedA: seedOf(m.a) + 1, seedB: seedOf(m.b) + 1 }))
-        .sort((x, y) => x.seedA - y.seedA);
+      return found.map(m => {
+        const match = { ...playMatch(m.a, m.b, m.list), seedA: seedOf(m.a) + 1, seedB: seedOf(m.b) + 1 };
+        // Lichess lists all four games in advance. Once the match is decided, the rest are not played.
+        if (match.winner) match.games = match.games.filter(g => g.state !== 'next');
+        return match;
+      }).sort((x, y) => x.seedA - y.seedA);
     };
 
     // First plays fourth, second plays third. A pairing on the boards replaces the expected one.
