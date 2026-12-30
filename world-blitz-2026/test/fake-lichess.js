@@ -1,5 +1,7 @@
 /* A stand-in for the Lichess broadcast API, with players who cannot be mistaken for the real field.
    fake('swiss') answers the same paths as lichess.org for an event that is in that phase. */
+const Core = require('../core.js');
+
 const NAMES = `Capablanca, Jose Raul|CUB;Alekhine, Alexander|FRA;Lasker, Emanuel|GER;Morphy, Paul|USA;Steinitz, Wilhelm|AUT;Botvinnik, Mikhail|URS;Smyslov, Vasily|URS;Tal, Mikhail|LAT;Petrosian, Tigran|ARM;Keres, Paul|EST;Rubinstein, Akiba|POL;Nimzowitsch, Aron|DEN;Menchik, Vera|ENG;Reti, Richard|TCH;Euwe, Max|NED;Bronstein, David|UKR;Reshevsky, Samuel|USA;Fine, Reuben|USA;Najdorf, Miguel|ARG;Tarrasch, Siegbert|GER;Pillsbury, Harry Nelson|USA;Chigorin, Mikhail|RUS;Anderssen, Adolf|GER;Staunton, Howard|ENG;Marshall, Frank James|USA;Spielmann, Rudolf|AUT;Tartakower, Savielly|POL;Bogoljubov, Efim|GER;Flohr, Salo|TCH;Szabo, Laszlo|HUN;Gligoric, Svetozar|YUG;Larsen, Bent|DEN;Geller, Efim|UKR;Stein, Leonid|UKR;Polugaevsky, Lev|RUS;Gurgenidze Bukhuti|GEO;Pachman, Ludek|TCH;Stahlberg, Gideon|SWE;Eliskases, Erich|AUT;Vidmar, Milan|SLO`
   .split(';').map((s, i) => { const [name, fed] = s.split('|'); return { name, fed, title: 'GM', rating: 2800 - i * 9, fideId: 9000001 + i }; });
 
@@ -13,11 +15,9 @@ const T0 = Date.parse('2026-12-30T11:00:00Z');
 const seededResult = (a, b, r) => ['1-0', '½-½', '0-1', '1-0', '½-½'][(a * 7 + b * 3 + r * 5) % 5];
 
 function fake(phase, now = Date.now()) {
-  const women = false;
   const rounds = 19, live = phase === 'swiss' ? 16 : 0;
   const done = { before: 0, swiss: 15, gap: 15, cut: 19, sf: 19, f: 19, done: 19 }[phase];
   const score = new Map(NAMES.map(p => [p.fideId, 0]));
-  const log = new Map(NAMES.map(p => [p.fideId, []]));
   const all = {};
   for (let n = 1; n <= rounds; n++) {
     const paired = n <= done || n === live || (phase === 'gap' && n === done + 1);
@@ -35,15 +35,12 @@ function fake(phase, now = Date.now()) {
         const s = { '1-0': 1, '0-1': 0, '½-½': 0.5 }[status];
         score.set(w.fideId, score.get(w.fideId) + s); score.set(b.fideId, score.get(b.fideId) + 1 - s);
       }
-      const s = { '1-0': ['1', '0'], '0-1': ['0', '1'], '½-½': ['1/2', '1/2'], '*': [undefined, undefined] }[status];
-      log.get(w.fideId).push({ round: `R${n}a`, id: `g${n}x${i}`, opponent: b, color: 'white', points: s[0], fideTC: 'blitz' });
-      log.get(b.fideId).push({ round: `R${n}a`, id: `g${n}x${i}`, opponent: w, color: 'black', points: s[1], fideTC: 'blitz' });
     }
   }
-  const table = NAMES.slice().sort((a, b) => score.get(b.fideId) - score.get(a.fideId) || b.rating - a.rating)
-    .map((p, i) => ({ ...p, score: score.get(p.fideId), played: done, rank: i + 1, ratingDiffs: { blitz: 12 - i }, ratingsMap: { blitz: p.rating },
-      performances: { blitz: { rating: 2850 - i * 11, isUncertain: false } },
-      tiebreaks: [{ extendedCode: 'BH-C1', description: '', points: 200 - i * 2.5 }, { extendedCode: 'BH', description: '', points: 208.5 - i * 2.5 }] }));
+  // The knockout is seeded from the final standings
+  const book = { players: {}, results: {} };
+  for (let n = 1; n <= rounds; n++) Core.record(book, String(n), Core.readGames({ games: all[n] }));
+  const [s1, s2, s3, s4] = Core.standings(book).map(r => NAMES.find(p => p.fideId === r.id));
 
   const url = 'https://lichess.org/broadcast/fake';
   const info = (n, part) => ({
@@ -51,7 +48,6 @@ function fake(phase, now = Date.now()) {
     startsAt: n < 14 ? T0 - 24 * 36e5 + (n - 1) * 18e5 : T0 + (n - 14) * 18e5,
     ...(n <= done ? { finished: true, finishedAt: T0 } : n === live ? { ongoing: true } : {}),
   });
-  const [s1, s2, s3, s4] = table;
   const g = (id, w, b, status, i = 0) => ({ id, name: `${w.name} - ${b.name}`, players: [{ ...w, clock: 7300 }, { ...b, clock: 1250 }], status, fen: FENS[i][0], lastMove: FENS[i][1], thinkTime: 2 });
   const koPlan = {
     sf: [['Semifinals | Game 1', 'done', [g('k1', s1, s4, '1-0'), g('k2', s3, s2, '½-½', 1)]], ['Semifinals | Game 2', 'done', [g('k3', s4, s1, '½-½'), g('k4', s2, s3, '0-1', 1)]], ['Semifinals | Game 3', 'live', [g('k5', s1, s4, '*', 1), g('k6', s3, s2, '*', 3)]]],
@@ -74,8 +70,6 @@ function fake(phase, now = Date.now()) {
     if ((m = /^\/api\/broadcast\/-\/-\/R(\d+)([ab])$/.exec(path)))
       return { round: info(+m[1], m[2]), tour: { id: 'TOPOPEN1', name: 'x' }, group, games: m[2] === 'a' ? all[m[1]].slice(0, 10) : all[m[1]].slice(10) };
     if ((m = /^\/api\/broadcast\/-\/-\/K(\d+)$/.exec(path))) return { round: koInfo(+m[1]), games: ko[m[1]][2] };
-    if (/^\/broadcast\/\w{8}\/players$/.test(path)) return table;
-    if ((m = /^\/broadcast\/\w{8}\/players\/(\d+)$/.exec(path))) return { ...table.find(p => p.fideId === +m[1]), games: log.get(+m[1]) };
     return null;
   };
 }

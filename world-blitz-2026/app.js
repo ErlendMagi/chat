@@ -20,7 +20,6 @@
   };
   const model = {};           // section -> data plus bracket and phase
   const full = {};            // "open-16" -> every board of that round
-  const paths = {};           // "open-1503014" -> one player's games
 
   const sec = () => EVENT.sections[S.sec];
 
@@ -72,7 +71,8 @@
     if (!raw || (model[section] && raw.at < model[section].at)) return;
     const total = EVENT.sections[section].rounds;
     const swissDone = raw.rounds.filter(r => r.state === 'done').length >= total;
-    const m = { ...raw, total, bracket: Core.bracket(raw.table, raw.ko || [], swissDone) };
+    const table = Core.standings(raw.book);
+    const m = { ...raw, total, table, bracket: Core.bracket(table, raw.ko || [], swissDone) };
     m.phase = Core.phase(m);
     model[section] = m;
     if (section === S.sec) render();
@@ -84,7 +84,7 @@
 
   // Knockout games appear in the round picker as two extra steps
   const koGames = stage => (M().ko || []).filter(r => Core.stageOf(r.label) === stage)
-    .flatMap(r => (r.games || []).map(g => ({ ...g, label: r.label, state: r.state })));
+    .flatMap(r => (r.games || []).map(g => ({ ...g, label: Core.gameLabel(r.label), state: r.state })));
 
   function shown() {
     const m = M();
@@ -127,22 +127,20 @@
 
   /* ---------- top band ---------- */
 
-  const tableRow = p => M().table.find(r => Core.samePlayer(r, p));
-  const isCurrent = r => { const f = followed(); return !!f && !!r && f.key === r.key; };
-
-  function about(p, withPoints) {
-    const row = withPoints && tableRow(p);
-    return [p.fed, p.rating || '', row ? `${points(row.pts)} pts` : ''].filter(Boolean).map(esc).join(' &nbsp;');
+  // "NOR 2867" and, in the Swiss, the points a player brings into the round
+  function about(p, before) {
+    const score = before ? `${points(before[Core.keyOf(p)] || 0)} pts` : '';
+    return [p.fed, p.rating || '', score].filter(Boolean).map(esc).join(' &nbsp;');
   }
 
-  function bigBoard(g, state, caption, withPoints) {
+  function bigBoard(g, state, caption, before) {
     const strip = side => {
       const p = g[side], c = clock(g, side, state);
-      return `<div class="pl"><div class="nm">${esc(fullName(p.name))}<small>${about(p, withPoints)}</small></div>${c.text ? `<div class="clk ${c.cls}"${c.data || ''}>${c.text}</div>` : ''}</div>`;
+      return `<div class="pl"><div class="nm">${esc(fullName(p))}<small>${about(p, before)}</small></div>${c.text ? `<div class="clk ${c.cls}"${c.data || ''}>${c.text}</div>` : ''}</div>`;
     };
-    const board = Board.svg(g.fen, g.last, esc(`${fullName(g.w.name)} against ${fullName(g.b.name)}`));
+    const board = Board.svg(g.fen, g.last, esc(`${fullName(g.w)} against ${fullName(g.b)}`));
     const u = link(g.url);
-    return `<figure class="fb">${strip('b')}${u ? `<a href="${u}">${board}</a>` : board}${strip('w')}<figcaption class="cap">${esc(caption)}</figcaption></figure>`;
+    return `<figure class="fb">${strip('b')}${u ? `<a href="${u}">${board}</a>` : board}${strip('w')}<figcaption class="cap">${esc(caption)}${u && state !== 'next' ? `. <a href="${u}">Every move on Lichess</a>` : ''}</figcaption></figure>`;
   }
 
   function race() {
@@ -155,16 +153,16 @@
       if (g) {
         const white = Core.samePlayer(g.w, p), opp = white ? g.b : g.w, s = Core.SCORE[g.res];
         const how = s ? { 1: 'beat', 0.5: 'drew', 0: 'lost to' }[s[white ? 0 : 1]] : r.state === 'live' ? 'playing' : 'next';
-        now = `${how} ${shortName(opp.name)}`;
+        now = `${how} ${shortName(opp)}`;
       }
-      items.push(`<li><span class="rk">${p.rank}</span><span class="nm">${esc(fullName(p.name))}</span><span class="now">${esc(now)}</span><span class="pt">${points(p.pts)}</span></li>`);
+      items.push(`<li><span class="rk">${p.rank}</span><span class="nm">${esc(fullName(p))}</span><span class="now">${esc(now)}</span><span class="pt">${points(p.pts)}</span></li>`);
       if (i === 3) items.push('<li class="line">Top four go to the knockout</li>');
     });
     return items.length ? `<div class="race"><h2>Race for the top four</h2><ol>${items.join('')}</ol></div>` : '';
   }
 
   function scoreboard(x) {
-    const side = (p, pts, out) => `<div class="tot${out ? ' out' : ''}"><span>${p ? esc(fullName(p.name)) : 'To be decided'}</span><b>${points(pts)}</b></div>`;
+    const side = (p, pts, out) => `<div class="tot${out ? ' out' : ''}"><span>${p ? esc(fullName(p)) : 'To be decided'}</span><b>${points(pts)}</b></div>`;
     const cells = x.cells.map((c, i) => `<div class="${c.live ? 'live' : ''}">${c.sudden ? 'Decider' : `Game ${i + 1}`}<b>${c.a == null ? (c.live ? 'live' : '') : `${points(c.a)} : ${points(c.b)}`}</b></div>`);
     return `<div class="sb">${side(x.a, x.pa, x.winner === 'b')}${side(x.b, x.pb, x.winner === 'a')}<div class="g">${cells.join('')}</div></div>`;
   }
@@ -179,11 +177,9 @@
     const live = m.rounds.find(r => r.state === 'live');
     const koLive = m.bracket.sf.some(x => x.live) || m.bracket.final.live;
     const fresh = Date.now() - m.at < (S.feed && S.feed.kind === 'live' ? 60e3 : 6 * 60e3);
-    let now = '';
-    if (live) now = `Round ${live.key} of ${m.total} is being played`;
-    else if (m.bracket.final.live) now = 'The final is being played';
-    else if (koLive) now = 'The semifinals are being played';
-    else if (m.phase === 'done') now = 'The championship is over';
+    const on = m.bracket.final.live ? 'The final' : koLive ? 'The semifinals' : live ? `Round ${live.key} of ${m.total}` : '';
+    const are = koLive && !m.bracket.final.live ? ['are', 'were'] : ['is', 'was'];
+    const now = m.phase === 'done' ? 'The championship is over' : on && `${on} ${are[fresh ? 0 : 1]} being played${fresh ? '' : ' at the last update'}`;
     const bits = [];
     if (now) bits.push(`<span><i class="dot${(live || koLive) && fresh ? '' : ' off'}"></i><b>${now}</b></span>`);
     if (next && m.phase !== 'done') bits.push(`<span>${esc(next.label)} at ${esc(local(next.at))}, in <span data-to="${next.at}">${until(next.at)}</span></span>`);
@@ -196,16 +192,18 @@
       two = true;
       html = m.bracket.sf.map((x, i) => {
         const g = x.games[x.games.length - 1];
-        const cap = `Semifinal ${i + 1}, game ${x.games.length}. Match score: ${shortName(x.a.name)} ${points(x.pa)}, ${shortName(x.b.name)} ${points(x.pb)}`;
+        const cap = `Semifinal ${i + 1}, game ${x.games.length}. Match score: ${shortName(x.a)} ${points(x.pa)}, ${shortName(x.b)} ${points(x.pb)}`;
         return g ? bigBoard(g, g.state, cap) : '';
       }).join('');
     } else if (m.phase === 'f' || m.phase === 'done') {
       const x = m.bracket.final, g = x.games[x.games.length - 1];
       html = bigBoard(g, g.state, `Final, game ${x.games.length}`) + scoreboard(x);
     } else {
-      const r = followed();
-      const g = r && (m.games[r.key] || [])[0];
-      html = (g ? bigBoard(g, r.state, `Round ${r.key}, board 1`, true) : '') + race();
+      // The leaders' game, or the next most important one that is still going
+      const r = followed(), before = r ? Core.pointsBefore(m.book, r.key) : {};
+      const games = r ? Core.byStake(m.games[r.key] || [], before) : [];
+      const g = (r && r.state === 'live' && games.find(x => x.res === '*')) || games[0];
+      html = (g ? bigBoard(g, r.state, `Round ${r.key}`, before) : '') + race();
     }
     $('stage').classList.toggle('two', two);
     put($('stage'), html);
@@ -230,24 +228,24 @@
     if (on && drawRounds.last !== key) { box.scrollLeft = on.offsetLeft - (box.clientWidth - on.offsetWidth) / 2; drawRounds.last = key; }
   }
 
-  const matches = (g, q) => !q || [g.w.name, g.b.name].some(n => `${n} ${fullName(n)}`.toLowerCase().includes(q));
+  const matches = (g, q) => !q || [g.w, g.b].some(p => `${p.name} ${fullName(p)}`.toLowerCase().includes(q));
 
-  function card(g, state, withPoints, tag) {
+  function card(g, state, before, tag) {
     const side = s => {
       const c = clock(g, s, state);
       const lost = g.res !== '*' && Core.SCORE[g.res][s === 'w' ? 0 : 1] === 0;
-      return `<div class="side"><span class="nm${lost ? ' lost' : ''}">${esc(fullName(g[s].name))}<small>${about(g[s], withPoints)}</small></span><span class="sc ${c.cls}"${c.data || ''}>${c.text}</span></div>`;
+      return `<div class="side"><span class="nm${lost ? ' lost' : ''}">${esc(fullName(g[s]))}<small>${about(g[s], before)}</small></span><span class="sc ${c.cls}"${c.data || ''}>${c.text}</span></div>`;
     };
     const u = link(g.url), el = u ? 'a' : 'div';
-    return `<${el} class="card"${u ? ` href="${u}"` : ''}>${Board.svg(g.fen, g.last, esc(`${shortName(g.w.name)} against ${shortName(g.b.name)}`))}<div>${side('b')}${side('w')}<div class="bn"><span>${esc(tag || `Board ${g.board}`)}</span>${g.res === '*' && state === 'live' ? '<b>Live</b>' : ''}</div></div></${el}>`;
+    return `<${el} class="card"${u ? ` href="${u}"` : ''}>${Board.svg(g.fen, g.last, esc(`${shortName(g.w)} against ${shortName(g.b)}`))}<div>${side('b')}${side('w')}${tag ? `<div class="bn"><span>${esc(tag)}</span>${g.res === '*' && state === 'live' ? '<b>Live</b>' : ''}</div>` : ''}</div></${el}>`;
   }
 
-  function row(g, state, withPoints) {
+  function row(g, state, before) {
     const s = Core.SCORE[g.res];
     const res = s ? `${points(s[0])} : ${points(s[1])}` : state === 'live' ? 'live' : 'v';
-    const who = (p, i) => `<span class="${i ? 'b' : 'w'}"><b class="${s && s[i] === 0 ? 'lost' : ''}">${esc(fullName(p.name))}</b><small>${about(p, withPoints)}</small></span>`;
+    const who = (p, i) => `<span class="${i ? 'b' : 'w'}"><b class="${s && s[i] === 0 ? 'lost' : ''}">${esc(fullName(p))}</b><small>${about(p, before)}</small></span>`;
     const u = link(g.url), el = u && state !== 'next' ? 'a' : 'div';
-    return `<${el} class="row"${el === 'a' ? ` href="${u}"` : ''}><span class="n">${g.board}</span>${who(g.w, 0)}<span class="r${!s && state === 'live' ? ' live' : ''}">${res}</span>${who(g.b, 1)}</${el}>`;
+    return `<${el} class="row"${el === 'a' ? ` href="${u}"` : ''}>${who(g.w, 0)}<span class="r${!s && state === 'live' ? ' live' : ''}">${res}</span>${who(g.b, 1)}</${el}>`;
   }
 
   function drawMatchups() {
@@ -258,7 +256,8 @@
     const at = r.at || (slot && slot.at);
     put($('mh'), r.ko ? `${r.label}, game by game` : `${esc(r.label)} matchups`);
 
-    let games = r.games.filter(g => matches(g, q));
+    const before = r.ko ? null : Core.pointsBefore(m.book, r.key);
+    const games = (r.ko ? r.games : Core.byStake(r.games, before)).filter(g => matches(g, q));
     const left = r.games.filter(g => g.res === '*').length;
     let sub = '';
     if (r.ko) sub = games.length ? '' : `Starts at ${local(at)}`;
@@ -267,13 +266,12 @@
     else sub = `Played at ${local(at)}`;
     put($('msub'), esc(sub));
 
-    const now = isCurrent(r) && !r.ko;
     const CARDS = 12;
     const withBoards = r.ko || r.state !== 'next' ? games.slice(0, CARDS) : [];
     const rest = games.slice(withBoards.length);
-    putList($('cards'), withBoards.map(g => [g.id, card(g, r.ko ? g.state : r.state, now, r.ko ? g.label : '')]));
+    putList($('cards'), withBoards.map(g => [g.id, card(g, r.ko ? g.state : r.state, before, r.ko ? g.label : '')]));
     const listed = S.allBoards || q ? rest : rest.slice(0, r.state === 'next' ? 24 : 0);
-    putList($('rows'), listed.map(g => [g.id, row(g, r.state, now)]));
+    putList($('rows'), listed.map(g => [g.id, row(g, r.state, before)]));
 
     if (!games.length) {
       const text = q ? `No board in ${r.label.toLowerCase()} matches “${S.q.trim()}”.`
@@ -295,7 +293,7 @@
       const seed = side === 'a' ? x.seedA : x.seedB;
       const cls = !p ? ' tbd' : x.winner ? (x.winner === side ? ' won' : ' lose') : '';
       const cells = x.cells.map(c => `<i class="${c.sudden ? 'sudden ' : ''}${c.live ? 'now' : c[side] === 1 || (c.sudden && x.winner === side) ? 'win' : ''}"${c.sudden ? ' title="Deciding game"' : ''}>${c[side] == null ? '' : points(c[side])}</i>`).join('');
-      return `<div class="pr${cls}"><span class="sd">${seed && seed < 9 ? seed : ''}</span><span class="nm">${p ? esc(fullName(p.name)) : 'To be decided'}${p && p.fed ? ` <span class="fed">${esc(p.fed)}</span>` : ''}</span><span class="gs">${cells}</span><span class="tt">${x.started ? points(x[mine]) || '0' : ''}</span></div>`;
+      return `<div class="pr${cls}"><span class="sd">${seed && seed < 9 ? seed : ''}</span><span class="nm">${p ? esc(fullName(p)) : 'To be decided'}${p && p.fed ? ` <span class="fed">${esc(p.fed)}</span>` : ''}</span><span class="gs">${cells}</span><span class="tt">${x.started ? points(x[mine]) || '0' : ''}</span></div>`;
     };
     const match = (x, title, at) => `<div class="match"><h3>${title}<span class="${x.live ? 'live' : ''}">${x.live ? 'Live' : x.winner ? 'Finished' : esc(local(at))}</span></h3>${line(x, 'a')}${line(x, 'b')}</div>`;
     const at = { sf: Date.parse(sec().semis), f: Date.parse(sec().final) };
@@ -309,23 +307,17 @@
 
   /* ---------- standings ---------- */
 
-  function gamesList(key) {
-    const g = paths[key];
-    if (!g) return '<p class="none">Loading games.</p>';
-    if (!g.length) return '<p class="none">No games to show for this player.</p>';
-    return `<ol class="gl">${g.map(x => `<li><span class="rn">${esc(x.round)}</span><span class="ch ${x.color === 'w' ? 'w' : 'b'}" title="${x.color === 'w' ? 'White' : 'Black'}"></span><span class="op">${esc(fullName(x.opp))}</span><b>${x.res == null ? '' : points(x.res)}</b></li>`).join('')}</ol>`;
-  }
+  const gamesList = key => `<ol class="gl">${Core.playerGames(M().book, key).map(x => `<li><span class="rn">${esc(x.round)}</span><span class="ch ${x.color}" title="${x.color === 'w' ? 'White' : 'Black'}"></span><span class="op">${esc(fullName(x.opp))}</span><b>${x.res == null ? '' : points(x.res)}</b></li>`).join('')}</ol>`;
 
   function drawTable() {
     const m = M(), q = S.q.trim().toLowerCase();
-    const hits = m.table.filter(p => !q || `${p.name} ${fullName(p.name)} ${p.fed}`.toLowerCase().includes(q));
+    const hits = m.table.filter(p => !q || `${p.name} ${fullName(p)} ${p.fed}`.toLowerCase().includes(q));
     const list = S.allRows || q ? hits : hits.slice(0, 20);
     const out = [];
     for (const p of list) {
-      const key = `${S.sec}-${p.id || p.name}`, open = S.player === key;
-      const tb = code => { const t = p.tb.find(x => x[0] === code); return t ? points(t[1]) : ''; };
+      const key = p.key, open = S.player === key;
       const place = p.rank <= 4 ? ' q' : '';
-      out.push([key, `<tr class="${place}${p.rank === 4 && !q ? ' cut' : ''}"><td class="n">${p.rank}</td><td><button type="button" data-p="${esc(key)}" aria-expanded="${open}"><span>${esc(fullName(p.name))}</span><small>${[p.title, p.fed, p.rating || ''].filter(Boolean).map(esc).join(' &nbsp;')}</small></button></td><td class="n p">${points(p.pts)}</td><td class="n">${tb('BH-C1')}</td><td class="n">${tb('BH')}</td><td class="n wide">${p.perf || ''}</td><td class="n wide">${p.diff == null ? '' : (p.diff > 0 ? '+' : p.diff < 0 ? '−' : '') + Math.abs(p.diff)}</td></tr>`]);
+      out.push([key, `<tr class="${place}${p.rank === 4 && !q ? ' cut' : ''}"><td class="n">${p.rank}</td><td><button type="button" data-p="${esc(key)}" aria-expanded="${open}"><span>${esc(fullName(p))}</span><small>${[p.title, p.fed, p.rating || ''].filter(Boolean).map(esc).join(' &nbsp;')}</small></button></td><td class="n p">${points(p.pts)}</td><td class="n">${points(p.bh1)}</td><td class="n">${points(p.bh)}</td><td class="n wide">${p.perf || ''}</td><td class="n wide">${p.won}, ${p.drawn}, ${p.lost}</td></tr>`]);
       if (open) out.push([`${key}-games`, `<tr class="games"><td colspan="7">${gamesList(key)}</td></tr>`]);
     }
     putList($('table'), out);
@@ -398,15 +390,6 @@
     } catch { /* the next pass tries again */ }
   }
 
-  async function togglePlayer(key) {
-    S.player = S.player === key ? null : key;
-    render();
-    if (!S.player || !S.feed) return;
-    const row = M().table.find(p => `${S.sec}-${p.id || p.name}` === key);
-    try { paths[key] = await S.feed.player(S.sec, row, M().rounds); } catch { paths[key] = paths[key] || []; }
-    render();
-  }
-
   /* ---------- controls ---------- */
 
   for (const k of ['open', 'women']) $(`sec-${k}`).addEventListener('click', () => {
@@ -424,7 +407,7 @@
   });
   $('more-boards').addEventListener('click', () => { S.allBoards = true; render(); loadBoards(); });
   $('more-rows').addEventListener('click', () => { S.allRows = true; render(); });
-  $('table').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) togglePlayer(b.dataset.p); });
+  $('table').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) { S.player = S.player === b.dataset.p ? null : b.dataset.p; drawTable(); } });
   let typing;
   $('find').value = S.q;
   $('find').addEventListener('input', e => {
@@ -449,7 +432,7 @@
     while (mine === run) {
       await visible();
       try {
-        const raw = await S.feed.refresh(section);
+        const raw = await S.feed.refresh(section, early => { if (mine === run) take(section, early); });
         if (mine !== run) return;
         fails = 0; S.trouble = false;
         take(section, raw);
@@ -469,7 +452,7 @@
     if (window.claude && window.claude.use) {
       const db = await window.claude.use('db').catch(() => null);
       if (db) S.feed = new Feeds.RelayFeed(db);
-    } else S.feed = new Feeds.LichessFeed();
+    } else S.feed = new Feeds.LichessFeed(null, snap);
     render(); follow(); loadBoards();
   }
 

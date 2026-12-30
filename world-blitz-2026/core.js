@@ -16,15 +16,18 @@ const Core = (() => {
     return +n - whole >= 0.5 ? (whole ? `${whole}½` : '½') : String(whole);
   };
 
-  // "Carlsen, Magnus" -> "Magnus Carlsen". Names without a comma are already in display order.
-  const fullName = name => {
-    const m = /^([^,]+),\s*(.+)$/.exec(name || '');
-    return m ? `${m[2]} ${m[1]}` : name || '';
+  // Where the family name is said first: Yu Yangyi, not Yangyi Yu
+  const FAMILY_FIRST = new Set(['CHN', 'HKG', 'KOR', 'MAC', 'MGL', 'SGP', 'TPE', 'VIE']);
+
+  // { name: "Carlsen, Magnus" } -> "Magnus Carlsen". Names without a comma are already in display order.
+  const fullName = p => {
+    const m = /^([^,]+),\s*(.+)$/.exec(p.name || '');
+    return !m ? p.name || '' : FAMILY_FIRST.has(p.fed) ? `${m[1]} ${m[2]}` : `${m[2]} ${m[1]}`;
   };
 
   // What a commentator would say: "Carlsen", "Praggnanandhaa". Drops trailing initials.
-  const shortName = name => {
-    const n = (name || '').trim();
+  const shortName = p => {
+    const n = (p.name || '').trim();
     if (n.includes(',')) return n.split(',')[0].trim();
     return n.replace(/(\s+[A-Z]\.?)+$/, '') || n;
   };
@@ -77,8 +80,12 @@ const Core = (() => {
         if (!n) continue;
         const have = map.get(n) || { key: String(n), label: `Round ${n}`, at: slots[n - 1] && slots[n - 1].at, state: 'next', parts: [] };
         // The first group holds the top boards, and those decide the state of the round
-        if (!have.parts.length) { have.state = roundState(r); have.url = r.url; have.at = r.startsAt || have.at; }
-        have.parts.push({ id: r.id, firstBoard: t.firstBoard });
+        if (!have.parts.length) {
+          have.state = roundState(r); have.url = r.url;
+          // Lichess starts its broadcast 2 minutes late. Only a real change of plan moves the official time.
+          if (r.startsAt && !(Math.abs(r.startsAt - have.at) < 6 * 60e3)) have.at = r.startsAt;
+        }
+        have.parts.push({ id: r.id });
         map.set(n, have);
       }
     return [...map.values()].sort((a, b) => a.key - b.key);
@@ -89,32 +96,100 @@ const Core = (() => {
     return { name: p.name || '', title: p.title || '', rating: p.rating || 0, fed: p.fed || '', id: p.fideId || 0, clock: p.clock == null ? null : p.clock };
   }
 
-  function readGames(json, firstBoard) {
+  function readGames(json) {
     const base = (json.round && json.round.url) || '';
-    return (json.games || []).map((g, i) => {
+    return (json.games || []).map(g => {
       const [w, b] = g.players || [];
       return {
-        id: g.id, board: (firstBoard || 1) + i, w: readPlayer(w), b: readPlayer(b),
+        id: g.id, w: readPlayer(w), b: readPlayer(b),
         res: SCORE[g.status] ? g.status : '*', fen: g.fen || START, last: g.lastMove || '',
         think: g.thinkTime == null ? null : g.thinkTime, url: base ? `${base}/${g.id}` : '',
       };
     });
   }
 
-  function readTable(json) {
-    const rows = (json || []).map(p => ({
-      rank: p.rank || 0, name: p.name || '', title: p.title || '', fed: p.fed || '', id: p.fideId || 0,
-      rating: (p.ratingsMap && p.ratingsMap.blitz) || p.rating || 0,
-      pts: p.score == null ? 0 : p.score, played: p.played || 0,
-      tb: (p.tiebreaks || []).map(t => [t.extendedCode, t.points]),
-      perf: (p.performances && p.performances.blitz && p.performances.blitz.rating) || 0,
-      diff: p.ratingDiffs && p.ratingDiffs.blitz != null ? p.ratingDiffs.blitz : null,
-    }));
-    const tb = r => r.tb.map(t => t[1]);
-    rows.sort((a, b) => (a.rank && b.rank ? a.rank - b.rank : 0) || b.pts - a.pts ||
-      tb(b).reduce((d, x, i) => d || x - (tb(a)[i] || 0), 0) || b.rating - a.rating);
-    rows.forEach((r, i) => { r.rank = r.rank || i + 1; });
-    return rows;
+  /* ---------- standings ----------
+     Lichess lets any site read its games but not its standings, so they are worked out here.
+     A book holds everything needed: { players: { key: {...} }, results: { "16": [[white, black, "1-0"], ...] } } */
+
+  const keyOf = p => String(p.id || p.name);
+
+  // Files the results of one round in the book
+  function record(book, round, games) {
+    for (const g of games)
+      for (const p of [g.w, g.b])
+        if (p.name) book.players[keyOf(p)] = { id: p.id, name: p.name, title: p.title, fed: p.fed, rating: p.rating };
+    book.results[round] = games.filter(g => g.w.name && g.b.name).map(g => [keyOf(g.w), keyOf(g.b), g.res]);
+  }
+
+  // Rating points above the average opponent for a score of 50, 51 ... 100 percent (FIDE table 8.1.1)
+  const ABOVE = [0, 7, 14, 21, 29, 36, 43, 50, 57, 65, 72, 80, 87, 95, 102, 110, 117, 125, 133, 141, 149, 158, 166, 175, 184, 193,
+    202, 211, 220, 230, 240, 251, 262, 273, 284, 296, 309, 322, 336, 351, 366, 383, 401, 422, 444, 470, 501, 538, 589, 677, 800];
+  const performance = (average, share) => {
+    const p = Math.round(share * 100);
+    return Math.floor(average) + (p >= 50 ? ABOVE[p - 50] : -ABOVE[50 - p]);
+  };
+
+  const sum = list => list.reduce((s, x) => s + x, 0);
+  const cutLowest = list => (list.length ? sum(list) - Math.min(...list) : 0);
+
+  // Order: points, Buchholz Cut 1, Buchholz, average opponent rating Cut 1, direct encounter
+  function standings(book) {
+    const rows = {};
+    for (const [key, p] of Object.entries(book.players)) rows[key] = { ...p, key, pts: 0, won: 0, drawn: 0, lost: 0, met: [] };
+    for (const round of Object.values(book.results))
+      for (const [w, b, res] of round) {
+        const s = SCORE[res];
+        if (!s) continue;
+        for (const [me, opp, x] of [[rows[w], rows[b], s[0]], [rows[b], rows[w], s[1]]]) {
+          me.pts += x;
+          me[x === 1 ? 'won' : x ? 'drawn' : 'lost']++;
+          me.met.push([opp, x]);
+        }
+      }
+    const list = Object.values(rows);
+    for (const r of list) {
+      const theirPoints = r.met.map(([o]) => o.pts), theirRatings = r.met.map(([o]) => o.rating);
+      r.played = r.met.length;
+      r.bh = sum(theirPoints);
+      r.bh1 = cutLowest(theirPoints);
+      r.aro = r.played > 1 ? Math.round(cutLowest(theirRatings) / (r.played - 1)) : 0;
+      r.perf = r.played ? performance(sum(theirRatings) / r.played, r.pts / r.played) : 0;
+    }
+    const direct = (a, b) => { const g = a.met.find(([o]) => o === b); return g ? 1 - 2 * g[1] : 0; };
+    list.sort((a, b) => b.pts - a.pts || b.bh1 - a.bh1 || b.bh - a.bh || b.aro - a.aro || direct(a, b) || b.rating - a.rating);
+    list.forEach((r, i) => { r.rank = i + 1; delete r.met; });
+    return list;
+  }
+
+  // Points of every player going into a round
+  function pointsBefore(book, round) {
+    const out = {};
+    for (const [n, games] of Object.entries(book.results))
+      if (+n < +round)
+        for (const [w, b, res] of games) {
+          const s = SCORE[res] || [0, 0];
+          out[w] = (out[w] || 0) + s[0]; out[b] = (out[b] || 0) + s[1];
+        }
+    return out;
+  }
+
+  // The pairings with most points at stake first. Lichess lists games in seating order, which differs.
+  function byStake(games, before) {
+    const stake = g => (before[keyOf(g.w)] || 0) + (before[keyOf(g.b)] || 0);
+    return games.slice().sort((a, b) => stake(b) - stake(a));
+  }
+
+  // One player's games in order: [{ round, color, opp, res }]
+  function playerGames(book, key) {
+    const out = [];
+    for (const [round, games] of Object.entries(book.results).sort((a, b) => a[0] - b[0]))
+      for (const [w, b, res] of games) {
+        if (w !== key && b !== key) continue;
+        const white = w === key, s = SCORE[res];
+        out.push({ round, color: white ? 'w' : 'b', opp: book.players[white ? b : w], res: s ? s[white ? 0 : 1] : null });
+      }
+    return out;
   }
 
   /* ---------- knockout ---------- */
@@ -122,27 +197,32 @@ const Core = (() => {
   const samePlayer = (p, q) => !!p && !!q && (p.id && q.id ? p.id === q.id : p.name === q.name);
 
   // One match: a list of its games in order, seen from side a. Four games, then one sudden-death game
-  // in which a draw wins the match for Black.
+  // (marked "sudden") in which a draw wins the match for Black.
   function playMatch(a, b, games) {
-    const m = { a, b, cells: [], pa: 0, pb: 0, winner: null, live: false, started: games.length > 0, games };
-    games.forEach((g, i) => {
-      const aWhite = samePlayer(g.w, a);
+    const m = { a, b, cells: [], pa: 0, pb: 0, winner: null, live: false, started: false, games };
+    for (const g of games) {
       const s = SCORE[g.res];
-      const cell = { a: null, b: null, sudden: i >= 4, live: !s && g.state !== 'next' };
+      if (m.winner && !s) continue;   // a game that is no longer needed
+      const aWhite = samePlayer(g.w, a);
+      const cell = { a: null, b: null, sudden: !!g.sudden, live: !s && g.state === 'live' };
       if (s) {
         cell.a = s[aWhite ? 0 : 1]; cell.b = s[aWhite ? 1 : 0];
-        if (i < 4) { m.pa += cell.a; m.pb += cell.b; }
-        else if (!m.winner) m.winner = cell.a === cell.b ? (aWhite ? 'b' : 'a') : cell.a > cell.b ? 'a' : 'b';
+        if (!g.sudden) { m.pa += cell.a; m.pb += cell.b; }
+        else m.winner = cell.a === cell.b ? (aWhite ? 'b' : 'a') : cell.a > cell.b ? 'a' : 'b';
       }
+      if (m.pa > 2) m.winner = 'a';
+      if (m.pb > 2) m.winner = 'b';
       if (cell.live) m.live = true;
       m.cells.push(cell);
-    });
-    if (m.pa > 2) m.winner = 'a';
-    if (m.pb > 2) m.winner = 'b';
+    }
+    m.started = m.cells.some(c => c.a != null || c.live);
     return m;
   }
 
   const stageOf = name => (/semi/i.test(name) ? 'sf' : /final/i.test(name) ? 'f' : null);
+  const isSudden = name => /sudden|armageddon|tie-?break/i.test(name);
+  // "Semifinals | Game 2" -> "Game 2"
+  const gameLabel = name => (isSudden(name) ? 'Deciding game' : (name || '').split('|').pop().trim());
 
   // koRounds: [{ label, state, games }] in playing order. table: final Swiss order.
   function bracket(table, koRounds, swissDone) {
@@ -159,7 +239,7 @@ const Core = (() => {
             const [a, b] = seedOf(g.w) <= seedOf(g.b) ? [g.w, g.b] : [g.b, g.w];
             found.push(m = { a, b, list: [] });
           }
-          m.list.push({ ...g, state: r.state });
+          m.list.push({ ...g, state: r.state, sudden: isSudden(r.label), label: gameLabel(r.label) });
         }
       }
       return found.map(m => ({ ...playMatch(m.a, m.b, m.list), seedA: seedOf(m.a) + 1, seedB: seedOf(m.b) + 1 }))
@@ -208,8 +288,8 @@ const Core = (() => {
   function headline(model, eventName) {
     const ph = phase(model);
     const { table, rounds, bracket: b, total } = model;
-    const n = p => shortName(p.name);
-    if (ph === 'done') return `${fullName(b.champion.name)} wins the ${eventName}`;
+    const n = shortName;
+    if (ph === 'done') return `${fullName(b.champion)} wins the ${eventName}`;
     if (ph === 'f') return `${n(b.final.a)} against ${n(b.final.b)} for the title`;
     if (ph === 'sf') {
       const through = b.sf.filter(m => m.winner).map(m => n(m[m.winner]));
@@ -228,8 +308,8 @@ const Core = (() => {
   }
 
   return {
-    START, SCORE, points, fullName, shortName, listNames, timetable, classify, roundState, mergeRounds, readGames, readTable,
-    samePlayer, playMatch, stageOf, bracket, phase, currentRound, headline,
+    START, SCORE, points, fullName, shortName, listNames, timetable, classify, roundState, mergeRounds, readGames,
+    keyOf, record, standings, pointsBefore, byStake, playerGames, samePlayer, playMatch, stageOf, gameLabel, bracket, phase, currentRound, headline,
   };
 })();
 

@@ -30,7 +30,7 @@ const EVENT = {
       semis: '2026-12-30T17:15:00+03:00',
       final: '2026-12-30T19:00:00+03:00',
       fund: 175000,
-      prizes: [40000, null, null, null, null, 9500, 7500, 5500, 4250, 4250],
+      prizes: [40000, 25000, 15000, 15000, 12000, 9500, 7500, 5500, 4250, 4250],
       rules: 'https://handbook.fide.com/files/handbook/wrbc_regulations_2026_women.pdf',
     },
   },

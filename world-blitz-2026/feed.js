@@ -5,7 +5,8 @@
                 may not call other hosts, so something else has to write those copies.
 
    Both hand the page the same "raw" record per section:
-   { at, rounds: [...], ko: [{ label, state, at, url, games }], table: [...], games: { "16": [...] } }          */
+   { at, rounds, ko: [{ label, state, at, url, games }], book, whole, games: { "16": [...] } }
+   where book holds every result (see core.js) and whole lists the rounds whose results are all in it. */
 const Feeds = (() => {
   'use strict';
   const inNode = typeof module !== 'undefined';
@@ -20,7 +21,7 @@ const Feeds = (() => {
     let quietUntil = 0;
     const send = async path => {
       if (Date.now() < quietUntil) throw new Error('Lichess asked for a pause');
-      const res = await fetchImpl(`https://lichess.org${path}`, { headers: { Accept: 'application/json' } });
+      const res = await fetchImpl(`https://lichess.org${path}`, { cache: 'no-store', headers: { Accept: 'application/json' } });
       if (res.status === 429) quietUntil = Date.now() + MINUTE + 1e3;
       if (!res.ok) throw new Error(`Lichess answered ${res.status} for ${path}`);
       return res.json();
@@ -33,105 +34,114 @@ const Feeds = (() => {
   }
 
   class LichessFeed {
-    constructor(fetchImpl) {
+    // saved: the page's snapshot, so that only rounds finished since then have to be fetched
+    constructor(fetchImpl, saved) {
       this.kind = 'live';
       this.get = lichessClient(fetchImpl || ((...a) => fetch(...a)));
       this.tours = { at: 0, list: [] };  // every broadcast of the event: { id, section, stage, firstBoard }
-      this.meta = new Map();             // tour id -> { at, rounds }
-      this.done = new Map();             // round id -> games, once the round is over
-      this.raw = {};
+      this.lists = new Map();            // tour id -> { at, rounds }
+      this.parts = new Map();            // broadcast round id -> { at, games, state, over }
+      this.state = {};
+      for (const [sec, raw] of Object.entries(saved || {}))
+        this.state[sec] = { book: raw.book, whole: new Set(raw.whole), games: { ...raw.games } };
     }
 
-    // The knockout broadcasts are created late, so the list is read again now and then
+    // The group of a known round names every other broadcast of the event
     async list() {
-      if (Date.now() - this.tours.at < 3 * MINUTE) return this.tours.list;
+      if (Date.now() - this.tours.at < 10 * MINUTE) return this.tours.list;
       const found = new Map();
       for (const id of E.lichess.seeds) {
         const j = await this.get(`/api/broadcast/-/-/${id}`);
         for (const t of [...((j.group && j.group.tours) || []), j.tour]) {
           const kind = C.classify(`${j.group ? j.group.name : ''} | ${t.name}`);
-          if (kind && !found.has(t.id)) found.set(t.id, { id: t.id, name: t.name, ...kind });
+          if (kind && !found.has(t.id)) found.set(t.id, { id: t.id, ...kind });
         }
-        if (['open', 'women'].every(s => [...found.values()].some(t => t.section === s))) break;
+        if (Object.keys(E.sections).every(s => [...found.values()].some(t => t.section === s))) break;
       }
       this.tours = { at: Date.now(), list: [...found.values()].sort((a, b) => a.firstBoard - b.firstBoard) };
       return this.tours.list;
     }
 
     async rounds(id, maxAge) {
-      const have = this.meta.get(id);
+      const have = this.lists.get(id);
       if (have && Date.now() - have.at < maxAge) return have.rounds;
       const j = await this.get(`/api/broadcast/${id}`);
-      this.meta.set(id, { at: Date.now(), rounds: j.rounds || [] });
+      this.lists.set(id, { at: Date.now(), rounds: j.rounds || [] });
       return j.rounds || [];
     }
 
-    async gamesOf(roundId, firstBoard) {
-      if (this.done.has(roundId)) return this.done.get(roundId);
-      const j = await this.get(`/api/broadcast/-/-/${roundId}`);
-      const games = C.readGames(j, firstBoard);
-      if (games.length && games.every(g => g.res !== '*')) this.done.set(roundId, games);
-      return games;
+    // The games of one broadcast round. Finished ones are kept, others are read again when older than maxAge.
+    async part(id, maxAge) {
+      const have = this.parts.get(id);
+      if (have && (have.over || Date.now() - have.at < maxAge)) return have;
+      const j = await this.get(`/api/broadcast/-/-/${id}`);
+      const games = C.readGames(j);
+      const fresh = { at: Date.now(), games, state: C.roundState(j.round), over: games.length > 0 && games.every(g => g.res !== '*') };
+      this.parts.set(id, fresh);
+      return fresh;
     }
 
-    // One pass: which round is on, its top boards, the knockout, and the table when a result may have changed it
-    async refresh(sec) {
-      const all = await this.list();
-      const mine = all.filter(t => t.section === sec);
-      const swiss = mine.filter(t => t.stage === 'swiss');
-      const ko = mine.filter(t => t.stage === 'ko');
-      const old = this.raw[sec] || { games: {}, table: [], ko: [], tableAt: 0 };
+    // All boards of one Swiss round. The top boards are read every time, the rest less often.
+    async boards(r, topAge, restAge) {
+      const got = [];
+      for (const [i, p] of r.parts.entries()) got.push(await this.part(p.id, i ? restAge : topAge));
+      // The round itself knows sooner than the round list that it has started or ended
+      if (got[0] && got[0].state !== 'next') r.state = got[0].state;
+      return { games: got.flatMap(g => g.games), over: got.length > 0 && got.every(g => g.over) };
+    }
 
-      const tours = [];
-      for (const [i, t] of swiss.entries()) tours.push({ ...t, rounds: await this.rounds(t.id, i ? 60 * MINUTE : 40e3) });
-      const rounds = C.mergeRounds(tours, E.sections[sec]);
+    // One pass over a section. Calls emit(raw) as soon as there is something worth showing, and again at the end.
+    async refresh(sec, emit) {
+      const mine = (await this.list()).filter(t => t.section === sec);
+      const st = this.state[sec] = this.state[sec] || { book: { players: {}, results: {} }, whole: new Set(), games: {} };
+      const swiss = [];
+      for (const [i, t] of mine.filter(t => t.stage === 'swiss').entries())
+        swiss.push({ ...t, rounds: await this.rounds(t.id, i ? 60 * MINUTE : 30e3) });
+      const rounds = C.mergeRounds(swiss, E.sections[sec]);
+      const done = rounds.filter(r => r.state === 'done');
+      let ko = st.ko || [];
+      const raw = () => ({ at: Date.now(), rounds, ko, book: st.book, whole: [...st.whole], games: st.games });
+      const read = async (r, topAge, restAge, keep) => {
+        const { games, over } = await this.boards(r, topAge, restAge);
+        if (keep) st.games = { ...st.games, [r.key]: games };
+        if (games.length) C.record(st.book, r.key, games);
+        if (over && r.state === 'done') st.whole.add(r.key);
+      };
 
-      const games = { ...old.games };
-      const show = [C.currentRound(rounds)];
-      const next = rounds.find(r => r.state === 'next');
-      if (next && show[0] && show[0].state !== 'live') show.push(next);
-      for (const r of show) if (r) games[r.key] = await this.gamesOf(r.parts[0].id, r.parts[0].firstBoard);
+      // What is being played comes first, then the next pairings, then results that are still missing
+      const live = rounds.filter(r => r.state === 'live');
+      const next = rounds.find(r => r.state === 'next'), last = done[done.length - 1];
+      for (const r of live) await read(r, 0, 25e3, true);
+      if (next && !live.length) await read(next, 10e3, 25e3, true);
+      if (last && !live.length) await read(last, 20e3, 20e3, true);
+      if (emit) emit(raw());
+      for (const r of done) if (!st.whole.has(r.key)) await read(r, 20e3, 20e3, false);
 
-      const koRounds = [];
-      for (const t of ko)
-        for (const r of await this.rounds(t.id, 40e3)) {
-          const state = C.roundState(r);
-          const label = C.stageOf(r.name) ? r.name : `${t.name || ''} ${r.name}`;
-          koRounds.push({ label, state, at: r.startsAt || null, url: r.url, games: state === 'next' && koRounds.some(k => k.state === 'next') ? [] : await this.gamesOf(r.id, 1) });
+      const swissOver = rounds.length > 0 && rounds.every(r => r.state === 'done');
+      const list = [];
+      let ahead = false;
+      for (const t of mine.filter(t => t.stage === 'ko'))
+        for (const r of await this.rounds(t.id, swissOver ? 20e3 : 10 * MINUTE)) {
+          let state = C.roundState(r), games = [];
+          if (state !== 'next' || (swissOver && !ahead)) {
+            const p = await this.part(r.id, state === 'live' ? 0 : 10e3);
+            games = p.games;
+            if (p.state !== 'next') state = p.state;
+          }
+          if (state === 'next') ahead = true;
+          list.push({ label: r.name, state, at: r.startsAt || null, url: r.url, games });
         }
-
-      const settled = JSON.stringify([...Object.values(games), ...koRounds.map(k => k.games)].flat().map(g => g.res));
-      let { table, tableAt } = old;
-      if (swiss.length && (settled !== old.settled || Date.now() - tableAt > 2 * MINUTE)) {
-        table = C.readTable(await this.get(`/broadcast/${swiss[0].id}/players`));
-        tableAt = Date.now();
-      }
-      return (this.raw[sec] = { at: Date.now(), rounds, ko: koRounds, table, games, tableAt, settled });
+      ko = st.ko = list;
+      return raw();
     }
 
-    // Every board of one Swiss round, across all board groups
-    async round(sec, r) {
-      const out = [];
-      for (const p of r.parts) out.push(...await this.gamesOf(p.id, p.firstBoard));
-      return out;
-    }
-
-    // One player's games so far: [{ round, color, opp, res }]
-    async player(sec, row, rounds) {
-      const top = this.tours.list.find(t => t.section === sec && t.stage === 'swiss');
-      const j = await this.get(`/broadcast/${top.id}/players/${encodeURIComponent(row.id || row.name)}`);
-      const no = new Map();
-      for (const r of rounds) for (const p of r.parts) no.set(p.id, r.key);
-      return (j.games || []).map(g => ({
-        round: no.get(g.round) || '', color: g.color === 'white' ? 'w' : 'b', opp: g.opponent.name,
-        res: g.points === '1' ? 1 : g.points === '0' ? 0 : g.points ? 0.5 : null,
-      })).sort((a, b) => a.round - b.round);
-    }
+    async round(sec, r) { return (await this.boards(r, 5e3, 20e3)).games; }
   }
 
-  // Documents: live/<section>, rounds/<section>-<n>, paths/<section>. Written by scripts/pull.js.
+  // Documents: live/<section> holds a raw record, rounds/<section>-<n> all boards of a finished round.
+  // Written from the files that scripts/pull.js makes.
   class RelayFeed {
-    constructor(db) { this.kind = 'relay'; this.db = db; this.stop = null; this.paths = {}; }
+    constructor(db) { this.kind = 'relay'; this.db = db; this.stop = null; }
 
     watch(sec, onRaw, onError) {
       if (this.stop) this.stop();
@@ -141,14 +151,6 @@ const Feeds = (() => {
     async round(sec, r) {
       const s = await this.db.doc(`rounds/${sec}-${r.key}`).get();
       return s.exists ? s.data().games : [];
-    }
-
-    async player(sec, row) {
-      if (!this.paths[sec]) {
-        const s = await this.db.doc(`paths/${sec}`).get();
-        this.paths[sec] = s.exists ? s.data() : {};
-      }
-      return (this.paths[sec][row.id || row.name] || []).map(([round, color, opp, res]) => ({ round, color, opp, res }));
     }
   }
 

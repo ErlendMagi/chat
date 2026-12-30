@@ -16,7 +16,8 @@ const build = async phase => {
   });
   const raw = await feed.refresh('open');
   const swissDone = raw.rounds.filter(r => r.state === 'done').length >= 19;
-  const m = { ...raw, total: 19, bracket: Core.bracket(raw.table, raw.ko, swissDone) };
+  const table = Core.standings(raw.book);
+  const m = { ...raw, total: 19, table, bracket: Core.bracket(table, raw.ko, swissDone) };
   return { m, feed, asked };
 };
 
@@ -25,11 +26,12 @@ test('points and names read like a scoreboard', () => {
   assert.equal(Core.points(0.5), '½');
   assert.equal(Core.points(0), '0');
   assert.equal(Core.points(null), '');
-  assert.equal(Core.fullName('Carlsen, Magnus'), 'Magnus Carlsen');
-  assert.equal(Core.fullName('Praggnanandhaa R'), 'Praggnanandhaa R');
-  assert.equal(Core.shortName('Carlsen, Magnus'), 'Carlsen');
-  assert.equal(Core.shortName('Praggnanandhaa R'), 'Praggnanandhaa');
-  assert.equal(Core.shortName('Nihal Sarin'), 'Nihal Sarin');
+  assert.equal(Core.fullName({ name: 'Tal, Mikhail', fed: 'LAT' }), 'Mikhail Tal');
+  assert.equal(Core.fullName({ name: 'Xie, Jun', fed: 'CHN' }), 'Xie Jun');
+  assert.equal(Core.fullName({ name: 'Praggnanandhaa R', fed: 'IND' }), 'Praggnanandhaa R');
+  assert.equal(Core.shortName({ name: 'Tal, Mikhail' }), 'Tal');
+  assert.equal(Core.shortName({ name: 'Praggnanandhaa R' }), 'Praggnanandhaa');
+  assert.equal(Core.shortName({ name: 'Nihal Sarin' }), 'Nihal Sarin');
 });
 
 test('broadcast names are sorted into section, stage and board group', () => {
@@ -52,7 +54,7 @@ test('timetable follows the regulations', () => {
 
 const P = (name, id) => ({ name, id });
 const A = P('Tal, Mikhail', 1), B = P('Keres, Paul', 2);
-const g = (w, b, res) => ({ w, b, res, state: res === '*' ? 'live' : 'done' });
+const g = (w, b, res, sudden) => ({ w, b, res, sudden, state: res === '*' ? 'live' : 'done' });
 
 test('a match is won with 2½ of 4 points', () => {
   const m = Core.playMatch(A, B, [g(A, B, '1-0'), g(B, A, '½-½'), g(A, B, '1-0')]);
@@ -63,25 +65,47 @@ test('a match is won with 2½ of 4 points', () => {
 test('at 2 : 2 one game decides, and a draw is enough for Black', () => {
   const level = [g(A, B, '1-0'), g(B, A, '1-0'), g(A, B, '½-½'), g(B, A, '½-½')];
   assert.equal(Core.playMatch(A, B, level).winner, null);
-  assert.equal(Core.playMatch(A, B, [...level, g(A, B, '*')]).live, true);
-  assert.equal(Core.playMatch(A, B, [...level, g(A, B, '½-½')]).winner, 'b');
-  assert.equal(Core.playMatch(A, B, [...level, g(B, A, '½-½')]).winner, 'a');
-  assert.equal(Core.playMatch(A, B, [...level, g(A, B, '1-0')]).winner, 'a');
-  assert.deepEqual([Core.playMatch(A, B, [...level, g(A, B, '1-0')]).pa], [2]);
+  assert.equal(Core.playMatch(A, B, [...level, g(A, B, '*', true)]).live, true);
+  assert.equal(Core.playMatch(A, B, [...level, g(A, B, '½-½', true)]).winner, 'b');
+  assert.equal(Core.playMatch(A, B, [...level, g(B, A, '½-½', true)]).winner, 'a');
+  assert.equal(Core.playMatch(A, B, [...level, g(A, B, '1-0', true)]).winner, 'a');
+  assert.equal(Core.playMatch(A, B, [...level, g(A, B, '1-0', true)]).pa, 2);
 });
 
-test('swiss phase: live round, projected bracket, half the boards from each group', async () => {
+test('a game that is no longer needed does not keep the match alive', () => {
+  const m = Core.playMatch(A, B, [g(A, B, '1-0'), g(B, A, '0-1'), g(A, B, '1-0'), g(B, A, '*')]);
+  assert.deepEqual([m.winner, m.live, m.cells.length], ['a', false, 3]);
+});
+
+test('standings order: points, Buchholz Cut 1, Buchholz, opponent rating, direct encounter', () => {
+  const [W, X, Y, Z] = ['W', 'X', 'Y', 'Z'].map((name, i) => ({ name, id: i + 1, rating: 2700 - i * 100, title: 'GM', fed: 'FID' }));
+  const book = { players: {}, results: {} };
+  const play = (w, b, res) => ({ w, b, res });
+  Core.record(book, '1', [play(W, X, '1-0'), play(Y, Z, '½-½')]);
+  Core.record(book, '2', [play(Y, W, '1-0'), play(Z, X, '0-1')]);
+  Core.record(book, '3', [play(W, Z, '*'), play(X, Y, '*')]);
+  const t = Core.standings(book);
+  assert.deepEqual(t.map(p => [p.name, p.pts, p.bh1, p.bh, p.won, p.drawn, p.lost]), [
+    ['Y', 1.5, 1, 1.5, 1, 1, 0], ['W', 1, 1.5, 2.5, 1, 0, 1], ['X', 1, 1, 1.5, 1, 0, 1], ['Z', 0.5, 1.5, 2.5, 0, 1, 1]]);
+  assert.equal(t[0].perf, 2550 + 193);
+  assert.deepEqual(Core.pointsBefore(book, '2'), { 1: 1, 2: 0, 3: 0.5, 4: 0.5 });
+  assert.deepEqual(Core.playerGames(book, '1').map(x => [x.round, x.color, x.opp.name, x.res]), [['1', 'w', 'X', 1], ['2', 'b', 'Y', 0], ['3', 'w', 'Z', null]]);
+  assert.deepEqual(Core.byStake([play(X, Y, '*'), play(W, Z, '*')], { 1: 2, 2: 0, 3: 1, 4: 0 }).map(x => x.w.name), ['W', 'X']);
+});
+
+test('swiss phase: live round, projected bracket, boards from both groups', async () => {
   const { m, feed } = await build('swiss');
   assert.equal(Core.phase(m), 'swiss');
   assert.equal(Core.currentRound(m.rounds).key, '16');
-  assert.equal(m.games['16'].length, 10);
+  assert.equal(m.games['16'].length, 20);
+  assert.equal(m.whole.length, 15);
+  assert.equal(m.table.length, 40);
   assert.equal(m.bracket.projected, true);
   assert.deepEqual(m.bracket.sf.map(x => [x.seedA, x.seedB]), [[1, 4], [2, 3]]);
   const all = await feed.round('open', m.rounds[15]);
   assert.equal(all.length, 20);
-  assert.equal(all[10].board, 11);
   assert.match(Core.headline(m, 'World Blitz Championship 2026'), /four rounds to go$/);
-  const path = await feed.player('open', m.table[0], m.rounds);
+  const path = Core.playerGames(m.book, m.table[0].key);
   assert.equal(path.length, 16);
   assert.equal(path.filter(x => x.res != null).reduce((s, x) => s + x.res, 0), m.table[0].pts);
 });
@@ -110,6 +134,7 @@ test('finished rounds are not asked for twice, and requests go one at a time', a
   const n = asked.filter(p => p.includes('/R15a')).length;
   await feed.refresh('open');
   assert.equal(asked.filter(p => p.includes('/R15a')).length, n);
+  assert.equal(n, 1);
 
   let open = 0, most = 0;
   const slow = new LichessFeed(async url => {

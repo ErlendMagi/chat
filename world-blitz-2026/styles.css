@@ -53,11 +53,11 @@ h3 { font-size: 20px; line-height: 1.2; font-weight: 700; margin-top: 44px }
 .stage.two { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 
 /* the big board with its two clocks: never taller than the window, so both players stay in sight */
-.fb { max-width: clamp(300px, 100svh - 350px, 560px) }
+.fb { max-width: clamp(300px, 100svh - 410px, 560px) }
 .fb .pl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 48px }
 .fb .nm { font-size: 19px; font-weight: 680; line-height: 1.2; overflow-wrap: anywhere }
 .fb .nm small { display: block; font-size: 14px; font-weight: 450; color: var(--on-mute) }
-.fb a { display: block }
+.fb > a { display: block }
 .fb .cap { margin-top: 6px; font-size: 14px; color: var(--on-mute) }
 .clk { font-size: 26px; font-weight: 700; font-stretch: 88%; line-height: 1; padding: 7px 10px; border-radius: 5px; background: #0d2266; color: var(--on); min-width: 84px; text-align: center }
 .clk.run { background: var(--on); color: #0b1a3c }
@@ -129,7 +129,7 @@ section { padding-block: clamp(32px, 4.6vw, 60px) }
 .cards:empty, .rows:empty { display: none }
 .card { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 14px; background: var(--tint); border-radius: 6px; padding: 10px; text-decoration: none }
 .card .bd { border-radius: 3px }
-.card > div { display: grid; grid-template-rows: 1fr 1fr auto; align-items: center }
+.card > div { display: grid; grid-auto-rows: 1fr; align-items: center }
 .side { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center }
 .side .nm { font-weight: 620; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .side .nm small { display: block; font-size: 13px; font-weight: 450; color: var(--mute) }
@@ -137,17 +137,16 @@ section { padding-block: clamp(32px, 4.6vw, 60px) }
 .side .run { background: var(--ink); color: var(--bg); padding: 5px 6px; border-radius: 4px; margin-right: -2px }
 .side .low { background: var(--red); color: light-dark(#fff, #1c0500); padding: 5px 6px; border-radius: 4px; margin-right: -2px }
 .lost { color: var(--mute) }
-.card .bn { font-size: 13px; color: var(--mute); border-top: 1px solid var(--line); padding-top: 5px; display: flex; justify-content: space-between }
+.card .bn { align-self: end; font-size: 13px; color: var(--mute); border-top: 1px solid var(--line); padding-top: 5px; display: flex; justify-content: space-between }
 .card .bn b { color: var(--red); font-weight: 650 }
 
 .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); column-gap: 40px; margin-top: 14px }
-.row { display: grid; grid-template-columns: 34px minmax(0, 1fr) 58px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 48px; border-top: 1px solid var(--line); text-decoration: none; line-height: 1.2 }
-.row .n { color: var(--mute); font-size: 14px }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) 58px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 48px; border-top: 1px solid var(--line); text-decoration: none; line-height: 1.2 }
 .row .r { text-align: center; font-weight: 700; white-space: nowrap }
 .row .r.live { color: var(--red) }
 .row small { display: block; font-size: 13px; color: var(--mute) }
 .row .w { text-align: right }
-.row b { font-weight: 620 }
+.row b { font-weight: 620; font-stretch: 92%; overflow-wrap: anywhere }
 a.row:hover b, a.card:hover .nm { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px }
 
 /* ---------- bracket ---------- */
@@ -240,6 +239,7 @@ footer p + p { margin-top: 6px }
   .semis { gap: 12px }
   .match { padding-inline: 12px }
   .race li { grid-template-columns: 24px minmax(0, 1fr) auto 44px; gap: 8px }
+  .row { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); gap: 4px }
   .card { grid-template-columns: 100px minmax(0, 1fr) }
   .prizes { gap: 6px } .prizes b { font-size: 16px; font-stretch: 84% }
   .path li { padding: 14px 12px }

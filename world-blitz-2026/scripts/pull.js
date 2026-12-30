@@ -25,33 +25,21 @@ const write = (file, value) => {
   const feed = new LichessFeed(fetch);
   const snapshot = {};
   for (const sec of Object.keys(E.sections)) {
-    const { settled, tableAt, ...raw } = await feed.refresh(sec);
-    snapshot[sec] = raw;
+    const raw = snapshot[sec] = await feed.refresh(sec);
     const live = raw.rounds.find(r => r.state === 'live');
     const done = raw.rounds.filter(r => r.state === 'done').length;
-    console.log(`${sec}: ${done} rounds done${live ? `, round ${live.key} live` : ''}, ${raw.table.length} players, ${raw.ko.length} knockout rounds`);
-    if (raw.table[0]) console.log(`  1. ${C.fullName(raw.table[0].name)} ${C.points(raw.table[0].pts)}`);
+    const table = C.standings(raw.book);
+    console.log(`${sec}: ${done} rounds done${live ? `, round ${live.key} live` : ''}, ${table.length} players, leader ${table[0] ? `${C.fullName(table[0])} ${C.points(table[0].pts)}` : 'none'}`);
     if (!docs) continue;
-
     write(path.join(docs, `live-${sec}.json`), raw);
-    // Finished rounds never change, so each is fetched once per output folder
-    const paths = {};
-    const add = (me, color, opp, key, res) => { const id = me.id || me.name; (paths[id] = paths[id] || []).push([key, color, opp.name, res]); };
     for (const r of raw.rounds) {
       const file = path.join(docs, `rounds-${sec}-${r.key}.json`);
-      let doc = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
-      if (!doc || !doc.over) {
-        if (r.state === 'next' && !(raw.games[r.key] || []).length) continue;
-        const games = await feed.round(sec, r);
-        doc = { at: Date.now(), over: r.state === 'done' && games.every(g => g.res !== '*'), games };
-        write(file, doc);
-      }
-      for (const g of doc.games) {
-        const s = C.SCORE[g.res] || [null, null];
-        if (g.w.name && g.b.name) { add(g.w, 'w', g.b, r.key, s[0]); add(g.b, 'b', g.w, r.key, s[1]); }
-      }
+      // A finished round never changes, so it is written once
+      if (fs.existsSync(file) || !raw.whole.includes(r.key)) continue;
+      write(file, { at: Date.now(), games: await feed.round(sec, r) });
     }
-    write(path.join(docs, `paths-${sec}.json`), paths);
   }
+  // The page needs the top boards only until live data arrives
+  for (const raw of Object.values(snapshot)) for (const k of Object.keys(raw.games)) raw.games[k] = raw.games[k].slice(0, 30);
   fs.writeFileSync(out, `/* Written by scripts/pull.js. Shown until live data arrives. */\nwindow.WB_SNAPSHOT = ${JSON.stringify(snapshot)};\n`);
 })().catch(e => { console.error(e.message, e.cause ? e.cause.message : ''); process.exit(1); });
