@@ -16,14 +16,16 @@ const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // One broadcast round, kept current by its stream: first every game, then each game again after every move
 class Part {
-  constructor(id) { this.id = id; this.games = new Map(); this.since = Date.now(); this.touched = 0; this.on = true; this.abort = null; this.run(); this.check(); }
+  // In the knockout (ko) one round can hold a whole stage, and its games are added one by one. So "all games are over",
+  // even when Lichess calls the round finished, does not mean that nothing more will come.
+  constructor(id, ko) { this.id = id; this.ko = ko; this.games = new Map(); this.since = Date.now(); this.touched = 0; this.on = true; this.abort = null; this.run(); this.check(); }
 
   // The stream follows moves. It does not say when a result is entered by hand, such as a loss on time, or when a game
   // that was set up by mistake is deleted. So while games lack a result the whole round is read again now and then.
   async check() {
     while (this.on) {
       await sleep(12e3);
-      if (!this.on || this.over() || !this.games.size) continue;
+      if (!this.on || (this.over() && !this.ko) || !this.games.size) continue;
       try {
         const res = await fetch(`https://lichess.org/api/broadcast/round/${this.id}.pgn?clocks=true&comments=false`);
         if (!res.ok) continue;
@@ -48,7 +50,7 @@ class Part {
           for (let i; (i = rest.indexOf('\n\n\n')) >= 0; rest = rest.slice(i + 3)) this.take(rest.slice(0, i + 1));
         }
       } catch (e) { if (this.on) say(this.id, e.message); }
-      if (this.on) await sleep(this.over() ? 30e3 : 4e3);
+      if (this.on) await sleep(this.over() && !this.ko ? 30e3 : 4e3);
     }
   }
 
@@ -66,8 +68,11 @@ class Part {
   }
 
   over() { return this.games.size > 0 && [...this.games.values()].every(g => g.res !== '*'); }
-  // In the knockout one round can hold a whole stage: between two games all of them are over, and still more will come
-  state(listed, ko) { return this.over() && !ko ? 'done' : listed !== 'done' && [...this.games.values()].some(g => g.plies) ? 'live' : listed; }
+  state(listed) {
+    const games = [...this.games.values()], begun = games.some(g => g.plies);
+    if (this.ko) return games.some(g => g.plies && g.res === '*') || (listed === 'next' && begun) ? 'live' : listed;
+    return this.over() ? 'done' : listed !== 'done' && begun ? 'live' : listed;
+  }
   stop() { this.on = false; if (this.abort) this.abort.abort(); }
 }
 
@@ -95,10 +100,10 @@ async function follow(sec) {
           r = r || last;
           if (r) want = { key: r.key, parts: r.parts.map(p => ({ id: p.id, label: r.label, listed: p.state, at: r.at, url: p.url })) };
         }
-        for (const p of want ? want.parts : []) if (!parts.has(p.id)) { say(sec, 'follows', p.label, p.id); parts.set(p.id, new Part(p.id)); }
+        for (const p of want ? want.parts : []) if (!parts.has(p.id)) { say(sec, 'follows', p.label, p.id); parts.set(p.id, new Part(p.id, want.key === 'ko')); }
         for (const [id, p] of parts) if (!want.parts.some(w => w.id === id)) { p.stop(); parts.delete(id); }
         // A finished round has nothing more to say. Its games stay, its connection goes.
-        for (const w of want ? want.parts : []) { const p = parts.get(w.id); if (p && p.on && w.listed === 'done' && p.over() && Date.now() - p.touched > 20e3) { p.stop(); say(sec, 'has all of', w.label, w.id); } }
+        for (const w of want && want.key !== 'ko' ? want.parts : []) { const p = parts.get(w.id); if (p && p.on && w.listed === 'done' && p.over() && Date.now() - p.touched > 20e3) { p.stop(); say(sec, 'has all of', w.label, w.id); } }
       } catch (e) { say(sec, e.message); }
       await sleep(8e3);
     }
@@ -112,7 +117,7 @@ async function follow(sec) {
     const at = Date.now();
     const record = {
       sec, at, key: want.key,
-      parts: list.map(w => ({ label: w.label, state: w.live.state(w.listed, want.key === 'ko'), at: w.at, url: w.url })),
+      parts: list.map(w => ({ label: w.label, state: w.live.state(w.listed), at: w.at, url: w.url })),
       games: list.flatMap((w, i) => [...w.live.games.values()].map(g => [i, g.id, g.white, g.black, g.res, g.movedAt && g.res === '*' ? Math.round((at - g.movedAt) / 1000) : -1, g.c, g.m])),
     };
     const same = JSON.stringify([record.parts, record.games.map(g => [g[1], g[4], g[7]])]);
