@@ -223,7 +223,7 @@
     if (next && m.phase !== 'done') bits.push(next.at > Date.now()
       ? `<span>${esc(next.label)} at ${esc(local(next.at))}, in <span data-to="${next.at}">${until(next.at)}</span></span>`
       : `<span>${esc(next.label)} about to start</span>`);
-    bits.push(!running() ? `<span>Updated <span data-ago="${m.at}">${ago(m.at)}</span></span>` : `<span>${S.feed.kind === 'live' ? 'Live from Lichess' : 'Live, a few seconds behind'}</span>`);
+    bits.push(m.phase === 'done' ? '<span>Results from Lichess</span>' : !running() ? `<span>Updated <span data-ago="${m.at}">${ago(m.at)}</span></span>` : `<span>${S.feed.kind === 'live' ? 'Live from Lichess' : 'Live, a few seconds behind'}</span>`);
     put($('status'), bits.join(''));
 
     // What fills the band: a top board and the race, both semifinals, or the final with its score
@@ -545,7 +545,8 @@
       } catch { S.trouble = true; fails++; drawSource(); if (M()) drawTop(); }
       const m = model[section];
       const busy = m && (m.rounds.some(r => r.state === 'live') || (m.ko || []).some(r => r.state === 'live'));
-      await sleep(fails ? Math.min(60e3, 8e3 * 2 ** fails) : m && ['sf', 'f'].includes(m.phase) ? 2e3 : busy ? 4e3 : 15e3);
+      // After the title is decided only a corrected result can still come. Lichess keeps listing the games nobody had to play.
+      await sleep(fails ? Math.min(60e3, 8e3 * 2 ** fails) : m && m.phase === 'done' ? 60e3 : m && ['sf', 'f'].includes(m.phase) ? 2e3 : busy ? 4e3 : 15e3);
     }
   }
 

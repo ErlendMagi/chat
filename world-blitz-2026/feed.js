@@ -233,7 +233,8 @@ const Feeds = (() => {
       // Without a realtime connection the database reports changes only every half minute. So during play the page asks
       // for itself whenever it has heard nothing for 3 seconds.
       const timer = setInterval(() => {
-        const live = newest && newest.games.some(g => g[4] === '*');
+        // A game nobody has to play any more stays in the record, so after 20 minutes without news the asking stops
+        const live = newest && newest.games.some(g => g[4] === '*') && Date.now() - newest.at < 20 * 60e3;
         if (!live || document.hidden || Date.now() - heard < 3e3) return;
         heard = Date.now();
         records.get().then(take).catch(() => {});

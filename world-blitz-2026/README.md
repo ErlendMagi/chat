@@ -11,7 +11,7 @@ A static page that follows the 2026 FIDE World Blitz Chess Championship in Istan
 
 No build step and no dependencies. Open `index.html`, or serve the folder with any static host, GitHub Pages included.
 
-The page reads the public [Lichess broadcast API](https://lichess.org/api#tag/broadcasts) from the visitor's browser: every 2 to 4 seconds during play, every 15 seconds otherwise, never two requests at once, and not at all while the tab is hidden.
+The page reads the public [Lichess broadcast API](https://lichess.org/api#tag/broadcasts) from the visitor's browser: every 2 to 4 seconds during play, every 15 seconds otherwise, once a minute after the title is decided, never two requests at once, and not at all while the tab is hidden.
 
 ## Files
 
