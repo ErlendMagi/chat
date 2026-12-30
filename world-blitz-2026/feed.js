@@ -34,7 +34,8 @@ const Feeds = (() => {
   }
 
   class LichessFeed {
-    // saved: the page's snapshot, so that only rounds finished since then have to be fetched
+    // saved: the page's snapshot, so that only rounds finished since then have to be fetched. Its last two
+    // rounds are read again, because results are sometimes corrected shortly after a round.
     constructor(fetchImpl, saved) {
       this.kind = 'live';
       this.get = lichessClient(fetchImpl || ((...a) => fetch(...a)));
@@ -43,7 +44,7 @@ const Feeds = (() => {
       this.parts = new Map();            // broadcast round id -> { at, games, state, over }
       this.state = {};
       for (const [sec, raw] of Object.entries(saved || {}))
-        this.state[sec] = { book: raw.book, whole: new Set(raw.whole) };
+        this.state[sec] = { book: { players: { ...raw.book.players }, results: { ...raw.book.results } }, whole: new Set(raw.whole.slice().sort((a, b) => a - b).slice(0, -2)) };
       this.restAge = 25e3;               // how old the lower boards of a live round may be
     }
 
@@ -71,10 +72,10 @@ const Feeds = (() => {
       return j.rounds || [];
     }
 
-    // The games of one broadcast round. Finished ones are kept, others are read again when older than maxAge.
-    async part(id, maxAge) {
+    // The games of one broadcast round, read again when older than maxAge, or than overAge if all have ended
+    async part(id, maxAge, overAge = Infinity) {
       const have = this.parts.get(id);
-      if (have && (have.over || Date.now() - have.at < maxAge)) return have;
+      if (have && Date.now() - have.at < (have.over ? overAge : maxAge)) return have;
       const j = await this.get(`/api/broadcast/-/-/${id}`);
       const games = C.readGames(j);
       const fresh = { at: Date.now(), games, state: C.roundState(j.round), over: games.length > 0 && games.every(g => g.res !== '*') };
@@ -83,9 +84,9 @@ const Feeds = (() => {
     }
 
     // All boards of one Swiss round. The top boards are read every time, the rest less often.
-    async boards(r, topAge, restAge) {
+    async boards(r, topAge, restAge, overAge) {
       const got = [];
-      for (const [i, p] of r.parts.entries()) got.push(await this.part(p.id, i ? restAge : topAge));
+      for (const [i, p] of r.parts.entries()) got.push(await this.part(p.id, i ? restAge : topAge, overAge));
       // The round itself knows sooner than the round list that it has started or ended
       if (got[0] && got[0].state !== 'next') r.state = got[0].state;
       return { games: got.flatMap(g => g.games), over: got.length > 0 && got.every(g => g.over) };
@@ -103,8 +104,8 @@ const Feeds = (() => {
       const done = rounds.filter(r => r.state === 'done');
       let ko = st.ko || [];
       const raw = () => ({ at: Date.now(), rounds, ko, book: st.book, whole: [...st.whole], games });
-      const read = async (r, topAge, restAge, keep) => {
-        const { games: all, over } = await this.boards(r, topAge, restAge);
+      const read = async (r, topAge, restAge, keep, overAge) => {
+        const { games: all, over } = await this.boards(r, topAge, restAge, overAge);
         if (keep) games[r.key] = all;
         if (all.length) C.record(st.book, r.key, all);
         if (over && r.state === 'done') st.whole.add(r.key);
@@ -115,7 +116,7 @@ const Feeds = (() => {
       const next = rounds.find(r => r.state === 'next'), last = done[done.length - 1];
       for (const r of live) await read(r, 0, this.restAge, true);
       if (next && !live.length) await read(next, 10e3, 25e3, true);
-      if (last && !live.length) await read(last, 20e3, 20e3, true);
+      if (last && !live.length) await read(last, 20e3, 20e3, true, 3 * MINUTE);
       // Standings with a round missing would be wrong, so nothing is shown before the results are complete
       if (emit && done.every(r => st.whole.has(r.key))) emit(raw());
       for (const r of done) if (!st.whole.has(r.key)) await read(r, 20e3, 20e3, false);

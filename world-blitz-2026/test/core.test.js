@@ -110,6 +110,25 @@ test('swiss phase: live round, projected bracket, boards from both groups', asyn
   assert.equal(path.filter(x => x.res != null).reduce((s, x) => s + x.res, 0), m.table[0].pts);
 });
 
+test('the bracket keeps both semifinals when only one is on the boards yet', () => {
+  const seeds = ['W', 'X', 'Y', 'Z'].map((name, i) => ({ name, id: i + 1 }));
+  const round = games => [{ label: 'Semifinals | Game 1', state: 'live', games }];
+  const pairs = b => b.sf.map(m => `${m.a.name}${m.b.name}${m.started ? ' on' : ''}`);
+  assert.deepEqual(pairs(Core.bracket(seeds, [], true)), ['WZ', 'XY']);
+  assert.deepEqual(pairs(Core.bracket(seeds, round([g(seeds[2], seeds[1], '*')]), true)), ['WZ', 'XY on']);
+  assert.deepEqual(pairs(Core.bracket(seeds, round([g(seeds[3], seeds[0], '1-0'), g(seeds[1], seeds[2], '*')]), true)), ['WZ on', 'XY on']);
+});
+
+test('the big board keeps the last result until the next game starts', () => {
+  const show = games => { const x = Core.gameToShow(Core.playMatch(A, B, games)); return x && `${x.res} ${x.state}`; };
+  const ahead = { ...g(B, A, '*'), state: 'next' };
+  assert.equal(show([]), null);
+  assert.equal(show([g(A, B, '1-0'), ahead]), '1-0 done');
+  assert.equal(show([g(A, B, '1-0'), g(B, A, '*')]), '* live');
+  assert.equal(show([ahead]), '* next');
+  assert.equal(show([g(A, B, '1-0'), g(B, A, '0-1'), g(A, B, '1-0'), g(B, A, '*')]), '1-0 done');
+});
+
 test('knockout phases follow the games', async () => {
   const sf = (await build('sf')).m;
   assert.equal(Core.phase(sf), 'sf');
@@ -160,6 +179,25 @@ test('when the next round starts, the boards of the last one are not left half p
   assert.equal(after.whole.length, 19);
   const games = await feed.round('open', after.rounds[15]);
   assert.ok(games.length === 20 && games.every(g => g.res !== '*'));
+});
+
+test('a result corrected after the round reaches the standings', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-30T11:50:00Z') });
+  const answer = fake('gap');
+  let fixed = false;
+  const fetcher = async url => {
+    const json = structuredClone(answer(url.replace('https://lichess.org', '')));
+    if (fixed && url.endsWith('/R15a')) json.games[0].status = json.games[0].status === '1-0' ? '0-1' : '1-0';
+    return { ok: true, status: 200, json: async () => json };
+  };
+  const feed = new LichessFeed(fetcher);
+  const first = structuredClone(await feed.refresh('open'));
+  fixed = true;
+  t.mock.timers.tick(4 * 60e3);
+  assert.notDeepEqual((await feed.refresh('open')).book.results['15'][0], first.book.results['15'][0]);
+  // A visitor who starts from the saved copy gets the correction too
+  const later = await new LichessFeed(fetcher, { open: first }).refresh('open');
+  assert.notDeepEqual(later.book.results['15'][0], first.book.results['15'][0]);
 });
 
 test('a 429 keeps the page away from Lichess for a minute', async () => {

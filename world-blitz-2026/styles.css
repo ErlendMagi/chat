@@ -115,6 +115,8 @@ section { padding-block: clamp(32px, 4.6vw, 60px) }
 .more { margin-top: 18px; min-height: 48px; padding: 0 22px; border-radius: 6px; border: 1.5px solid var(--ink); background: none; font-weight: 620 }
 .more:hover { background: var(--ink); color: var(--bg) }
 .none { padding: 22px 0; color: var(--mute) }
+.note { color: var(--mute); font-size: 15px }
+#standings .note { margin-top: 18px }
 .fed { font-size: 13px; font-stretch: 84%; color: var(--mute); font-weight: 500 }
 
 /* ---------- matchups ---------- */

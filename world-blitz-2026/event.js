@@ -14,6 +14,7 @@ const EVENT = {
   sections: {
     open: {
       label: 'Open',
+      title: 'World Blitz Championship 2026',
       rounds: 19,
       // [first round of the day, number of rounds, local start]; rounds are 30 minutes apart
       days: [[1, 13, '2026-12-29T14:00:00+03:00'], [14, 6, '2026-12-30T14:00:00+03:00']],
@@ -25,6 +26,7 @@ const EVENT = {
     },
     women: {
       label: 'Women',
+      title: 'Women’s World Blitz Championship 2026',
       rounds: 15,
       days: [[1, 10, '2026-12-29T14:00:00+03:00'], [11, 5, '2026-12-30T14:00:00+03:00']],
       semis: '2026-12-30T17:15:00+03:00',

@@ -16,7 +16,7 @@
     pick: null,               // a round the viewer chose; null follows the play
     q: keep.get('find') || '',
     allBoards: false, allRows: false, player: null,
-    feed: null, trouble: false,
+    feed: null, trouble: false, loading: false,
   };
   const model = {};           // section -> data plus bracket and phase
   const full = {};            // "open-16" -> every board of that round
@@ -94,9 +94,11 @@
   const koGames = stage => (M().ko || []).filter(r => Core.stageOf(r.label) === stage)
     .flatMap(r => (r.games || []).map(g => ({ ...g, label: Core.gameLabel(r.label), state: r.state })));
 
+  // What the matchups show when nobody has picked a round
+  const autoKey = () => ({ sf: 'sf', f: 'f', done: 'f' })[M().phase] || (followed() || {}).key;
+
   function shown() {
-    const m = M();
-    const key = S.pick || (m.phase === 'sf' ? 'sf' : m.phase === 'f' || m.phase === 'done' ? 'f' : (followed() || {}).key);
+    const m = M(), key = S.pick || autoKey();
     if (key === 'sf' || key === 'f') return { key, label: key === 'sf' ? 'Semifinals' : 'Final', ko: true, games: koGames(key) };
     const r = m.rounds.find(x => x.key === key);
     return r ? { ...r, games: m.games[key] || full[`${S.sec}-${key}`] || [] } : null;
@@ -177,20 +179,23 @@
 
   function drawTop() {
     const m = M();
-    put($('headline'), esc(Core.headline(m, EVENT.name)));
+    put($('headline'), esc(Core.headline(m, sec().title)));
 
     const slots = Core.timetable(sec());
     const upcoming = k => (k === 'sf' ? !m.bracket.sf.some(x => x.started) : k === 'f' ? !m.bracket.final.started : (m.rounds.find(r => r.key === k) || { state: 'next' }).state === 'next');
-    const next = slots.find(s => s.at > Date.now() && upcoming(s.key));
     const live = m.rounds.find(r => r.state === 'live');
     const koLive = m.bracket.sf.some(x => x.live) || m.bracket.final.live;
+    // Old data cannot know what has started since, so then only the timetable counts
     const fresh = Date.now() - m.at < (S.feed && S.feed.kind === 'live' ? 60e3 : 6 * 60e3);
+    const next = slots.find(s => (fresh ? upcoming(s.key) : s.at > Date.now()));
     const on = m.bracket.final.live ? 'The final' : koLive ? 'The semifinals' : live ? `Round ${live.key} of ${m.total}` : '';
     const are = koLive && !m.bracket.final.live ? ['are', 'were'] : ['is', 'was'];
     const now = m.phase === 'done' ? 'The championship is over' : on && `${on} ${are[fresh ? 0 : 1]} being played${fresh ? '' : ' at the last update'}`;
     const bits = [];
     if (now) bits.push(`<span><i class="dot${(live || koLive) && fresh ? '' : ' off'}"></i><b>${now}</b></span>`);
-    if (next && m.phase !== 'done') bits.push(`<span>${esc(next.label)} at ${esc(local(next.at))}, in <span data-to="${next.at}">${until(next.at)}</span></span>`);
+    if (next && m.phase !== 'done') bits.push(next.at > Date.now()
+      ? `<span>${esc(next.label)} at ${esc(local(next.at))}, in <span data-to="${next.at}">${until(next.at)}</span></span>`
+      : `<span>${esc(next.label)} about to start</span>`);
     bits.push(S.feed && S.feed.kind === 'live' && fresh ? '<span>Live from Lichess</span>' : `<span>Updated <span data-ago="${m.at}">${ago(m.at)}</span></span>`);
     put($('status'), bits.join(''));
 
@@ -199,13 +204,13 @@
     if (m.phase === 'sf') {
       two = true;
       html = m.bracket.sf.map((x, i) => {
-        const g = x.games[x.games.length - 1];
-        const cap = `Semifinal ${i + 1}, game ${x.games.length}. Match score: ${shortName(x.a)} ${points(x.pa)}, ${shortName(x.b)} ${points(x.pb)}`;
+        const g = Core.gameToShow(x);
+        const cap = `Semifinal ${i + 1}, ${g ? g.label.toLowerCase() : ''}. Match score: ${shortName(x.a)} ${points(x.pa)}, ${shortName(x.b)} ${points(x.pb)}`;
         return g ? bigBoard(g, g.state, cap) : '';
       }).join('');
     } else if (m.phase === 'f' || m.phase === 'done') {
-      const x = m.bracket.final, g = x.games[x.games.length - 1];
-      html = bigBoard(g, g.state, `Final, game ${x.games.length}`) + scoreboard(x);
+      const x = m.bracket.final, g = Core.gameToShow(x);
+      html = bigBoard(g, g.state, `Final, ${g.label.toLowerCase()}`) + scoreboard(x);
     } else {
       // The leaders' game, or the next most important one that is still going
       const r = followed(), before = r ? Core.pointsBefore(m.book, r.key) : {};
@@ -283,7 +288,7 @@
 
     if (!games.length) {
       const text = q ? `No board in ${r.label.toLowerCase()} matches “${S.q.trim()}”.`
-        : r.ko ? 'The players are known once the Swiss rounds end.' : r.state === 'next' ? 'Pairings appear here a few minutes before the round.' : 'No games loaded for this round yet.';
+        : r.ko ? 'The players are known once the Swiss rounds end.' : r.state === 'next' ? 'Pairings appear here a few minutes before the round.' : S.loading ? 'Loading the boards.' : 'The boards of this round are not available yet.';
       putList($('rows'), [['none', `<p class="none">${esc(text)}</p>`]]);
     }
     const more = rest.length > listed.length;
@@ -296,7 +301,7 @@
   function drawBracket() {
     const m = M(), b = m.bracket;
     const line = (x, side) => {
-      const p = x[side], other = side === 'a' ? 'pb' : 'pa', mine = side === 'a' ? 'pa' : 'pb';
+      const p = x[side], mine = side === 'a' ? 'pa' : 'pb';
       const seed = side === 'a' ? x.seedA : x.seedB;
       const cls = !p ? ' tbd' : x.winner ? (x.winner === side ? ' won' : ' lose') : '';
       const cells = x.cells.map(c => `<i class="${c.sudden ? 'sudden ' : ''}${c.live ? 'now' : c[side] === 1 || (c.sudden && x.winner === side) ? 'win' : ''}"${c.sudden ? ' title="Deciding game"' : ''}>${c[side] == null ? '' : points(c[side])}</i>`).join('');
@@ -314,7 +319,7 @@
 
   /* ---------- standings ---------- */
 
-  const gamesList = key => `<ol class="gl">${Core.playerGames(M().book, key).map(x => `<li><span class="rn">${esc(x.round)}</span><span class="ch ${x.color}" title="${x.color === 'w' ? 'White' : 'Black'}"></span><span class="op">${esc(fullName(x.opp))}</span><b>${x.res == null ? '' : points(x.res)}</b></li>`).join('')}</ol>`;
+  const gamesList = key => `<ol class="gl">${Core.playerGames(M().book, key).map(x => `<li><span class="rn">${esc(x.round)}</span><span class="ch ${x.color}" role="img" aria-label="${x.color === 'w' ? 'White' : 'Black'}"></span><span class="op">${esc(fullName(x.opp))}</span><b>${x.res == null ? '' : points(x.res)}</b></li>`).join('')}</ol>`;
 
   function drawTable() {
     const m = M(), q = S.q.trim().toLowerCase();
@@ -389,10 +394,10 @@
     const m = M(), r = m && shown();
     if (!r || r.ko || !S.feed || m.games[r.key]) return;
     const key = `${S.sec}-${r.key}`;
-    try {
-      const games = await S.feed.round(S.sec, r);
-      if (games.length) { full[key] = games; render(); }
-    } catch { S.trouble = true; drawSource(); }
+    if (!full[key]) { S.loading = true; drawMatchups(); }
+    try { full[key] = await S.feed.round(S.sec, r); } catch { S.trouble = true; }
+    S.loading = false;
+    render();
   }
 
   /* ---------- controls ---------- */
@@ -406,8 +411,7 @@
   $('rounds').addEventListener('click', e => {
     const b = e.target.closest('[data-r]');
     if (!b) return;
-    const f = followed();
-    S.pick = f && f.key === b.dataset.r && ['swiss', 'before', 'cut'].includes(M().phase) ? null : b.dataset.r;
+    S.pick = b.dataset.r === autoKey() ? null : b.dataset.r;
     render(); loadBoards();
   });
   $('more-boards').addEventListener('click', () => { S.allBoards = true; render(); });
@@ -461,6 +465,7 @@
   }
 
   setInterval(tick, 250);
+  // Times pass even when no new data comes in
   setInterval(() => { if (M() && !document.hidden) drawTop(); }, 15e3);
   start();
 }

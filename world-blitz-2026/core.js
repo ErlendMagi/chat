@@ -219,6 +219,12 @@ const Core = (() => {
     return m;
   }
 
+  // The game of a match to put on the big board: the one being played, else the last one with a result
+  function gameToShow(m) {
+    const ended = m.games.filter(g => SCORE[g.res]);
+    return (!m.winner && m.games.find(g => g.state === 'live' && !SCORE[g.res])) || ended[ended.length - 1] || m.games[0] || null;
+  }
+
   const stageOf = name => (/semi/i.test(name) ? 'sf' : /final/i.test(name) ? 'f' : null);
   const isSudden = name => /sudden|armageddon|tie-?break/i.test(name);
   // "Semifinals | Game 2" -> "Game 2"
@@ -246,10 +252,16 @@ const Core = (() => {
         .sort((x, y) => x.seedA - y.seedA);
     };
 
+    // First plays fourth, second plays third. A pairing on the boards replaces the expected one.
     let sf = matches('sf');
     const known = sf.length > 0;
-    if (!known && seeds.length === 4)
-      sf = [[0, 3], [1, 2]].map(([x, y]) => ({ ...playMatch(seeds[x], seeds[y], []), seedA: x + 1, seedB: y + 1 }));
+    if (sf.length < 2 && seeds.length === 4) {
+      const playing = p => sf.some(m => samePlayer(m.a, p) || samePlayer(m.b, p));
+      const free = seeds.map((_, i) => i).filter(i => !playing(seeds[i]));
+      const pairs = known ? [free] : [[0, 3], [1, 2]];
+      sf = sf.concat(pairs.filter(p => p.length === 2).map(([x, y]) => ({ ...playMatch(seeds[x], seeds[y], []), seedA: x + 1, seedB: y + 1 })))
+        .sort((x, y) => x.seedA - y.seedA);
+    }
     let final = matches('f')[0] || null;
     if (!final) {
       const w = sf.map(m => (m.winner ? m[m.winner] : null));
@@ -285,11 +297,11 @@ const Core = (() => {
 
   const gapText = g => (g === 0.5 ? 'half a point' : g === 1 ? 'one point' : `${points(g)} points`);
 
-  function headline(model, eventName) {
+  function headline(model, title) {
     const ph = phase(model);
     const { table, rounds, bracket: b, total } = model;
     const n = shortName;
-    if (ph === 'done') return `${fullName(b.champion)} wins the ${eventName}`;
+    if (ph === 'done') return `${fullName(b.champion)} wins the ${title}`;
     if (ph === 'f') return `${n(b.final.a)} against ${n(b.final.b)} for the title`;
     if (ph === 'sf') {
       const through = b.sf.filter(m => m.winner).map(m => n(m[m.winner]));
@@ -298,7 +310,7 @@ const Core = (() => {
       return `Semifinals: ${b.sf.map(m => `${n(m.a)} v ${n(m.b)}`).join(', ')}`;
     }
     if (ph === 'cut') return `${listNames(table.slice(0, 4).map(n))} reach the knockout`;
-    if (ph === 'before' || !table.length) return `${eventName}`;
+    if (ph === 'before' || !table.length) return title;
     const left = total - rounds.filter(r => r.state === 'done').length;
     const togo = `${inWords(left)} round${left === 1 ? '' : 's'} to go`;
     const top = table.filter(p => p.pts === table[0].pts);
@@ -309,7 +321,7 @@ const Core = (() => {
 
   return {
     START, SCORE, points, fullName, shortName, listNames, timetable, classify, roundState, mergeRounds, readGames,
-    keyOf, record, standings, pointsBefore, byStake, playerGames, samePlayer, playMatch, stageOf, gameLabel, bracket, phase, currentRound, headline,
+    keyOf, record, standings, pointsBefore, byStake, playerGames, samePlayer, playMatch, gameToShow, stageOf, gameLabel, bracket, phase, currentRound, headline,
   };
 })();
 
