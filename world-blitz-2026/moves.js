@@ -87,6 +87,21 @@ const Moves = (() => {
   const packClocks = list => list.map(s => (s == null ? '--' : Math.min(1295, s).toString(36).padStart(2, '0'))).join('');
   const clockAt = (packed, ply) => { const t = (packed || '').substr((ply - 1) * 2, 2); return ply < 1 || !t || t === '--' ? null : parseInt(t, 36); };
 
+  // How long each move really took, in seconds. The recorded clocks already include the 2 seconds gained by the move.
+  // times[k] belongs to move k (1 = White's first), left[side] is what each player began with.
+  // A deciding game starts with other clocks, so there the first recorded clock tells.
+  function timing(packed, plies, decider) {
+    const first = k => { const t = clockAt(packed, k); return t == null ? 180 : Math.max(1, t - 2); };
+    const begin = decider ? [first(1), first(2)] : [180, 180], left = begin.slice(), times = [0];
+    for (let k = 1; k <= plies; k++) {
+      const side = (k - 1) % 2, now = clockAt(packed, k);
+      const took = now == null ? 1 : Math.max(0, left[side] + 2 - now);   // a gap in the record: a quick move
+      left[side] = now == null ? Math.max(0, left[side] + 2 - took) : now;
+      times.push(took);
+    }
+    return { times, begin };
+  }
+
   // PGN text -> [{ id, white, black, res, m: "e4 c5", c: packed clocks }]. Players are named by FIDE id where there is one.
   function read(text) {
     const out = [];
@@ -107,7 +122,7 @@ const Moves = (() => {
     return out;
   }
 
-  return { start, play, line, fen, uci, inCheck, read, packClocks, clockAt };
+  return { start, play, line, fen, uci, inCheck, read, packClocks, clockAt, timing };
 })();
 
 if (typeof module !== 'undefined') module.exports = Moves;

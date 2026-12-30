@@ -81,6 +81,7 @@
 <dialog id="game" class="game" aria-labelledby="g-title">
   <div class="g-head">
     <div><h2 id="g-title"></h2><p id="g-state"></p></div>
+    <button type="button" id="g-flip" aria-label="Turn the board"></button>
     <button type="button" id="g-close" aria-label="Close"></button>
   </div>
   <div class="g-body">
@@ -88,13 +89,13 @@
       <div id="g-top"></div>
       <div id="g-board"></div>
       <div id="g-bottom"></div>
+      <input type="range" id="g-time" min="0" max="1" step="1" value="0" aria-label="Time into the game">
       <div class="g-steps">
-        <button type="button" id="g-first" aria-label="First position"></button>
         <button type="button" id="g-prev" aria-label="Previous move"></button>
-        <span id="g-count"></span>
+        <button type="button" id="g-play" aria-label="Play the game in real time"></button>
+        <button type="button" id="g-speed" aria-label="Speed: real time">1×</button>
         <button type="button" id="g-next" aria-label="Next move"></button>
-        <button type="button" id="g-last" aria-label="Newest move"></button>
-        <button type="button" id="g-flip" aria-label="Turn the board"></button>
+        <button type="button" id="g-last" aria-label="Final position"></button>
       </div>
     </div>
     <div class="g-side">

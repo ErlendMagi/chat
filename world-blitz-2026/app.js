@@ -411,6 +411,7 @@
     if (!M()) { drawFormat(); drawSource(); return; }
     drawTop(); drawRounds(); drawMatchups(); drawBracket(); drawTable(); drawFormat(); drawSource();
     if (view.id) view.draw();
+    else if (reopen && findGame(reopen)) { const id = reopen; reopen = null; view.open(id); }
   }
 
   /* ---------- the game window ---------- */
@@ -433,8 +434,8 @@
   const absent = new Set();   // games whose moves could not be had
 
   const view = GameView({
-    esc, link,
-    look(id) { const f = findGame(id); return f && { ...f, line: lines[id] || null, absent: absent.has(id) }; },
+    esc, link, mmss,
+    look(id) { const f = findGame(id); return f && { ...f, line: lines[id] || null, absent: absent.has(id), decider: !!f.ko && /deciding/.test(f.title) }; },
     // One player's strip above or below the board
     strip(g, side, c) {
       const p = g[side], done = g.res !== '*' && !c;
@@ -544,7 +545,14 @@
     }
   }
 
-  async function start() {
+  // When a new version of the hosted page arrives it reloads. What was on screen comes back.
+  let reopen = null;
+  const hot = window.claude && window.claude.hot;
+  if (hot && hot.snapshot) hot.snapshot(() => ({ sec: S.sec, pick: S.pick, game: view.id }));
+
+  async function start(was) {
+    if (was && EVENT.sections[was.sec]) Object.assign(S, { sec: was.sec, pick: was.pick || null });
+    reopen = was && was.game;
     document.body.insertAdjacentHTML('afterbegin', Board.sprite());
     const snap = window.WB_SNAPSHOT || {};
     for (const k of ['open', 'women']) if (snap[k]) take(k, snap[k]);
@@ -559,5 +567,5 @@
   setInterval(tick, 250);
   // Times pass even when no new data comes in
   setInterval(() => { if (M() && !document.hidden) drawTop(); }, 15e3);
-  start();
+  if (hot && hot.ready) hot.ready(start); else start(hot && hot.data);
 }

@@ -21,6 +21,15 @@ test('special moves', () => {
   assert.equal(board('e4 e5 d4 Bb4+ Nc3 d6 Ne2'), 'rnbqk1nr/ppp2ppp/3p4/4p3/1b1PP3/2N5/PPP1NPPP/R1BQKB1R');  // the c3 knight is pinned
 });
 
+test('thinking times come from the clocks: 3 minutes to start with, 2 seconds back for every move', () => {
+  const c = Moves.packClocks([182, 180, 170, null, 171, 100]);
+  const { times, begin } = Moves.timing(c, 6);
+  assert.deepEqual(begin, [180, 180]);
+  // White: at once, 14 s, 1 s. Black: 2 s, a gap counted as 1 s, then 83 s. The fifth clock went up by a rounding second.
+  assert.deepEqual(times, [0, 0, 2, 14, 1, 1, 83]);
+  assert.deepEqual(Moves.timing(Moves.packClocks([240, 141, 236]), 3, true), { times: [0, 0, 0, 6], begin: [238, 139] });
+});
+
 test('a move that fits no piece stops the replay instead of inventing a position', () => {
   assert.equal(Moves.line('e4 e5 Ke3 Nc6').list.length, 3);
 });
