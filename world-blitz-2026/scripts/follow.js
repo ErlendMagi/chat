@@ -99,7 +99,7 @@ async function follow(sec) {
     }
   })();
 
-  for (;; await sleep(1e3)) {
+  for (;; await sleep(200)) {
     if (!want) continue;
     const list = want.parts.map(w => ({ ...w, live: parts.get(w.id) })).filter(w => w.live && w.live.games.size);
     // A stream that has just opened is still sending the games one by one
