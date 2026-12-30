@@ -242,7 +242,7 @@
     const side = s => {
       const c = clock(g, s, state);
       const lost = g.res !== '*' && Core.SCORE[g.res][s === 'w' ? 0 : 1] === 0;
-      return `<div class="side"><span class="nm${lost ? ' lost' : ''}${fullName(g[s]).length > 19 ? ' long' : ''}">${esc(fullName(g[s]))}<small>${about(g[s], before)}</small></span><span class="sc ${c.cls}"${c.data || ''}>${c.text}</span></div>`;
+      return `<div class="side"><span class="nm${lost ? ' lost' : ''}${fullName(g[s]).length > 17 ? ' long' : ''}">${esc(fullName(g[s]))}<small>${about(g[s], before)}</small></span><span class="sc ${c.cls}"${c.data || ''}>${c.text}</span></div>`;
     };
     const u = link(g.url), el = u ? 'a' : 'div';
     return `<${el} class="card"${u ? ` href="${u}"` : ''}>${Board.svg(g.fen, g.last, esc(`${shortName(g.w)} against ${shortName(g.b)}`))}<div>${side('b')}${side('w')}${tag ? `<div class="bn"><span>${esc(tag)}</span>${g.res === '*' && state === 'live' ? '<b>Live</b>' : ''}</div>` : ''}</div></${el}>`;
