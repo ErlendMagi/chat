@@ -192,6 +192,14 @@ test('a pairing set up by mistake does not replace the real final', () => {
   const b = bracket([game('f0', x, stray, '*', ''), game('f1', x, w, '*')]);
   assert.deepEqual(b.sf.map(m => [m.a.name, m.b.name]), [['W', 'Z'], ['X', 'Y']]);
   assert.deepEqual([b.final.a.name, b.final.b.name, b.final.games.map(g => g.id)], ['W', 'X', ['f1']]);
+  // The first game of the final was entered under the semifinals before it moved to its own round
+  semis.games.push(game('f1', x, w, '*'));
+  const misplaced = bracket([]);
+  assert.deepEqual(misplaced.sf.map(m => [m.a.name, m.b.name, m.winner]), [['W', 'Z', 'a'], ['X', 'Y', 'a']]);
+  assert.deepEqual([misplaced.final.a.name, misplaced.final.b.name, misplaced.final.started, misplaced.final.games.map(g => g.label)], ['W', 'X', true, ['Game 1']]);
+  assert.deepEqual(bracket([game('f2', x, w, '*', '')]).final.games.map(g => g.id), ['f1']);
+  assert.deepEqual(bracket([game('f2', x, w, '*')]).final.games.map(g => g.id), ['f2']);
+  semis.games.pop();
   const early = bracket([game('f0', x, stray, '*', '')]);
   assert.deepEqual([early.final.a.name, early.final.b.name, early.final.started], ['W', 'X', false]);
 });
