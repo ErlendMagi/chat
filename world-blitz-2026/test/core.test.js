@@ -184,6 +184,18 @@ test('an old game without a result does not hide the one being played', () => {
   assert.equal(Core.gameToShow(b.sf[0]).id, 'a2');
 });
 
+test('a pairing set up by mistake does not replace the real final', () => {
+  const [w, x, y, z, stray] = ['W', 'X', 'Y', 'Z', 'Stray'].map((name, i) => ({ name, id: i + 1 }));
+  const game = (id, a, b, res, last = 'e2e4') => ({ id, w: a, b, res, last });
+  const semis = { label: 'Semifinals', state: 'done', games: [game('s0', w, stray, '*', ''), ...['a', 'b', 'c'].flatMap(k => [game(`1${k}`, w, z, '1-0'), game(`2${k}`, x, y, '1-0')])] };
+  const bracket = games => Core.bracket([w, x, y, z], [semis, { label: 'Finals', state: 'live', games }], true);
+  const b = bracket([game('f0', x, stray, '*', ''), game('f1', x, w, '*')]);
+  assert.deepEqual(b.sf.map(m => [m.a.name, m.b.name]), [['W', 'Z'], ['X', 'Y']]);
+  assert.deepEqual([b.final.a.name, b.final.b.name, b.final.games.map(g => g.id)], ['W', 'X', ['f1']]);
+  const early = bracket([game('f0', x, stray, '*', '')]);
+  assert.deepEqual([early.final.a.name, early.final.b.name, early.final.started], ['W', 'X', false]);
+});
+
 test('games that are no longer needed are not listed', () => {
   const [w, x, y, z] = ['W', 'X', 'Y', 'Z'].map((name, i) => ({ name, id: i + 1 }));
   const game = (id, a, b, res, last = 'e2e4') => ({ id, w: a, b, res, last });

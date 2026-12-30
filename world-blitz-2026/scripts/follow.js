@@ -18,15 +18,19 @@ const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 class Part {
   constructor(id) { this.id = id; this.games = new Map(); this.since = Date.now(); this.touched = 0; this.on = true; this.abort = null; this.run(); this.check(); }
 
-  // The stream follows moves. A result entered by hand afterwards, such as a loss on time, may never come through it,
-  // so while games lack a result the whole round is read again now and then.
+  // The stream follows moves. It does not say when a result is entered by hand, such as a loss on time, or when a game
+  // that was set up by mistake is deleted. So while games lack a result the whole round is read again now and then.
   async check() {
     while (this.on) {
       await sleep(12e3);
       if (!this.on || this.over() || !this.games.size) continue;
       try {
         const res = await fetch(`https://lichess.org/api/broadcast/round/${this.id}.pgn?clocks=true&comments=false`);
-        if (res.ok) for (const pgn of (await res.text()).split(/\n\n\n+/)) this.take(pgn, true);
+        if (!res.ok) continue;
+        const listed = new Set();
+        for (const pgn of (await res.text()).split(/\n\n\n+/)) { const id = this.take(pgn, true); if (id) listed.add(id); }
+        // The copy may be a little old, so a game that has only just appeared is left alone
+        if (listed.size) for (const [id, g] of this.games) if (!listed.has(id) && Date.now() - g.met > 45e3) { this.games.delete(id); this.touched = Date.now(); }
       } catch { /* next time */ }
     }
   }
@@ -52,12 +56,13 @@ class Part {
     const [g] = V.read(pgn.replace(/^\s+/, ''));
     if (!g || !g.id) return;
     const old = this.games.get(g.id), plies = g.m ? g.m.split(' ').length : 0;
-    if (old && old.m === g.m && old.res === g.res) return;
+    if (old && old.m === g.m && old.res === g.res) return g.id;
     // The copy read for checking can be older than what the stream has already brought
-    if (checking && old && (plies < old.plies || (g.res === '*' && old.res !== '*'))) return;
+    if (checking && old && (plies < old.plies || (g.res === '*' && old.res !== '*'))) return g.id;
     // When a move arrives we know when it was made. For a game first seen halfway we do not.
-    this.games.set(g.id, { ...g, plies, movedAt: old ? (plies !== old.plies ? Date.now() : old.movedAt) : 0 });
+    this.games.set(g.id, { ...g, plies, met: old ? old.met : Date.now(), movedAt: old ? (plies !== old.plies ? Date.now() : old.movedAt) : 0 });
     this.touched = Date.now();
+    return g.id;
   }
 
   over() { return this.games.size > 0 && [...this.games.values()].every(g => g.res !== '*'); }

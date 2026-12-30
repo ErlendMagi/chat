@@ -293,7 +293,9 @@ const Core = (() => {
     };
 
     // First plays fourth, second plays third. A pairing on the boards replaces the expected one.
+    // Pairings set up by mistake turn up in the feed now and then, so only the qualified players count.
     let sf = matches('sf');
+    if (swissDone) sf = sf.filter(m => m.seedA < 9 && m.seedB < 9);
     const known = sf.length > 0;
     if (sf.length < 2 && seeds.length === 4) {
       const playing = p => sf.some(m => samePlayer(m.a, p) || samePlayer(m.b, p));
@@ -302,9 +304,9 @@ const Core = (() => {
       sf = sf.concat(pairs.filter(p => p.length === 2).map(([x, y]) => ({ ...playMatch(seeds[x], seeds[y], []), seedA: x + 1, seedB: y + 1 })))
         .sort((x, y) => x.seedA - y.seedA);
     }
-    let final = matches('f')[0] || null;
+    const w = sf.map(m => (m.winner ? m[m.winner] : null)), finals = matches('f');
+    let final = w[0] && w[1] ? finals.find(m => w.every(p => samePlayer(m.a, p) || samePlayer(m.b, p))) : finals[0];
     if (!final) {
-      const w = sf.map(m => (m.winner ? m[m.winner] : null));
       final = { ...playMatch(w[0] || null, w[1] || null, []), seedA: null, seedB: null };
       if (w[0]) final.seedA = seedOf(w[0]) + 1;
       if (w[1]) final.seedB = seedOf(w[1]) + 1;
